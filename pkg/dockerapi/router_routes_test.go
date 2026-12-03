@@ -79,6 +79,8 @@ func TestServeHTTPRoutesEverySupportedRoute(t *testing.T) {
 		{name: "container create", method: http.MethodPost, target: "/containers/create?name=created", body: `{"Image":"alpine:3.20","Cmd":["sh"]}`, wantStatus: http.StatusCreated},
 		{name: "container start", method: http.MethodPost, target: "/containers/container-id/start", wantStatus: http.StatusNoContent},
 		{name: "container stop", method: http.MethodPost, target: "/containers/container-id/stop", wantStatus: http.StatusNoContent},
+		{name: "container resize", method: http.MethodPost, target: "/containers/container-id/resize?h=24&w=80", wantStatus: http.StatusOK},
+		{name: "container wait", method: http.MethodPost, target: "/containers/container-id/wait", wantStatus: http.StatusOK},
 		{name: "container remove", method: http.MethodDelete, target: "/containers/container-id", wantStatus: http.StatusNoContent},
 		{name: "network create", method: http.MethodPost, target: "/networks/create", body: `{"Name":"testnet"}`, wantStatus: http.StatusCreated},
 		{name: "network create IPv6", method: http.MethodPost, target: "/networks/create", body: `{"Name":"ipv6net","EnableIPv6":true}`, wantStatus: http.StatusNotImplemented},

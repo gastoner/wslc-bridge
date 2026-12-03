@@ -115,6 +115,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.containerStart(w, r, path)
 	case r.Method == http.MethodPost && containerActionRoute(path, "stop"):
 		h.containerStop(w, r, path)
+	case r.Method == http.MethodPost && containerActionRoute(path, "attach"):
+		h.attachContainer(w, r)
+	case r.Method == http.MethodPost && (containerActionRoute(path, "resize") || containerActionRoute(path, "wait")):
+		h.proxy(w, r)
 	case r.Method == http.MethodDelete && containerItemRoute(path):
 		h.containerRemove(w, r, path)
 	case r.Method == http.MethodPost && path == "/networks/create":

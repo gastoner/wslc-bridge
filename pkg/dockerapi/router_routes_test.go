@@ -78,8 +78,11 @@ func TestServeHTTPRoutesEverySupportedRoute(t *testing.T) {
 		{name: "container inspect", method: http.MethodGet, target: "/containers/container-id/json", wantStatus: http.StatusOK},
 		{name: "container start", method: http.MethodPost, target: "/containers/container-id/start", wantStatus: http.StatusNoContent},
 		{name: "container stop", method: http.MethodPost, target: "/containers/container-id/stop", wantStatus: http.StatusNoContent},
+		{name: "container resize", method: http.MethodPost, target: "/containers/container-id/resize?h=24&w=80", wantStatus: http.StatusOK},
+		{name: "container wait", method: http.MethodPost, target: "/containers/container-id/wait", wantStatus: http.StatusOK},
 		{name: "container remove", method: http.MethodDelete, target: "/containers/container-id", wantStatus: http.StatusNoContent},
 		{name: "exec create", method: http.MethodPost, target: "/containers/container-id/exec", body: `{"AttachStdout":true,"Cmd":["ls"]}`, wantStatus: http.StatusCreated},
+		{name: "exec resize", method: http.MethodPost, target: "/exec/exec-id/resize?h=24&w=80", wantStatus: http.StatusOK},
 		{name: "unsupported route", method: http.MethodPost, target: "/containers/container-id/restart", wantStatus: http.StatusNotImplemented},
 	}
 	// The subtests share one stateful fake runtime, so they run sequentially.
@@ -119,10 +122,14 @@ func TestContainerListOverlaysNativePorts(t *testing.T) {
 func TestExecLifecycleRoutes(t *testing.T) {
 	t.Parallel()
 	guestClient := fakeGuestClient(func(request *http.Request) (*http.Response, error) {
+		if strings.HasPrefix(request.URL.Path, "/exec/") {
+			return guestResponse(http.StatusNotFound, `{"message":"No such exec instance: missing"}`), nil
+		}
 		return guestResponse(http.StatusOK, `{"Id":"container-id","State":{"Running":true},"NetworkSettings":{"Ports":{}}}`), nil
 	})
 	handler := NewHandler(&fakeNativeRuntime{}, guestClient)
 
+	// Exec IDs unknown to the bridge belong to the guest, so its 404 passes through.
 	unknownInspect := httptest.NewRecorder()
 	handler.ServeHTTP(unknownInspect, httptest.NewRequest(http.MethodGet, "/exec/missing/json", nil))
 	if unknownInspect.Code != http.StatusNotFound {

@@ -113,6 +113,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.containerStart(w, r, path)
 	case r.Method == http.MethodPost && containerActionRoute(path, "stop"):
 		h.containerStop(w, r, path)
+	case r.Method == http.MethodPost && containerActionRoute(path, "attach"):
+		h.attachContainer(w, r)
+	case r.Method == http.MethodPost && (containerActionRoute(path, "resize") || containerActionRoute(path, "wait")):
+		h.proxy(w, r)
 	case r.Method == http.MethodDelete && containerItemRoute(path):
 		h.containerRemove(w, r, path)
 	case r.Method == http.MethodPost && containerActionRoute(path, "exec"):
@@ -121,6 +125,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.startExec(w, r, path)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/exec/") && strings.HasSuffix(path, "/json"):
 		h.inspectExec(w, r, path)
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/exec/") && strings.HasSuffix(path, "/resize"):
+		h.proxy(w, r)
 	case r.Method == http.MethodGet && isStreamReadRoute(path):
 		h.proxy(w, r)
 	default:

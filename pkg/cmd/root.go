@@ -31,11 +31,14 @@ func NewRootCmd() *cobra.Command {
 	rootCmd := &cobra.Command{
 		Use:   "wslc-bridge",
 		Short: "Bridge Docker API clients to WSL Containers (WSLC)",
-		Example: `# Show version
+		Example: `# Check the WSLC runtime
+wslc-bridge doctor
+
+# Show version
 wslc-bridge version`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
-				return &bridge.ExitError{Code: 2, Message: fmt.Sprintf("unknown command %q (expected version)", args[0])}
+				return &bridge.ExitError{Code: 2, Message: fmt.Sprintf("unknown command %q (expected doctor or version)", args[0])}
 			}
 			return nil
 		},
@@ -49,6 +52,7 @@ wslc-bridge version`,
 		return &bridge.ExitError{Code: 2, Message: err.Error(), Err: err}
 	})
 
+	rootCmd.AddCommand(NewDoctorCmd())
 	rootCmd.AddCommand(NewVersionCmd())
 
 	return rootCmd

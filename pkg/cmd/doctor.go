@@ -44,6 +44,7 @@ func (d *doctorCmd) run(cmd *cobra.Command, args []string) error {
 	} else {
 		fmt.Fprintf(out, "Platform: %s/%s\n", result.OS, result.Arch)
 		fmt.Fprintf(out, "WSLC: %s\n", valueOrUnavailable(result.WSLCVersion))
+		fmt.Fprintf(out, "Guest Docker API: %s\n", valueOrUnavailable(result.GuestAPIVersion))
 		if result.Error != "" {
 			fmt.Fprintf(out, "Status: %s\n", result.Error)
 		} else {
@@ -61,7 +62,7 @@ func NewDoctorCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "doctor",
-		Short: "Check WSLC and WSL availability",
+		Short: "Check WSLC, WSL, and guest Docker API availability",
 		Example: `# Check runtime prerequisites
 wslc-bridge doctor
 

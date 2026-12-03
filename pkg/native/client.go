@@ -43,6 +43,7 @@ const (
 // do through the specification types.
 type Client interface {
 	ListContainers(ctx context.Context) ([]ContainerListItem, error)
+	CreateContainer(ctx context.Context, spec ContainerSpec) (string, error)
 	StartContainer(ctx context.Context, id string) error
 	StopContainer(ctx context.Context, spec StopSpec) error
 	RemoveContainer(ctx context.Context, spec RemoveSpec) error

@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -168,6 +169,105 @@ func TestListContainersPropagatesCommandFailure(t *testing.T) {
 	runner := &fakeRunner{run: func([]string) (process.Result, error) { return process.Result{}, commandFailure(3) }}
 	_, err := newClient(runner).ListContainers(context.Background())
 	assertExitCode(t, err, 3)
+}
+
+func TestCreateContainerReturnsLastNonEmptyOutputLine(t *testing.T) {
+	t.Parallel()
+	runner := &fakeRunner{run: respondWith("creating container\ncontainer-id\n\n")}
+	id, err := newClient(runner).CreateContainer(context.Background(), ContainerSpec{Image: "alpine"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertCalls(t, runner, []string{"container", "create", "alpine"})
+	if id != "container-id" {
+		t.Fatalf("CreateContainer() = %q, want \"container-id\"", id)
+	}
+}
+
+func TestCreateContainerRejectsEmptyOutput(t *testing.T) {
+	t.Parallel()
+	runner := &fakeRunner{run: respondWith("\n")}
+	_, err := newClient(runner).CreateContainer(context.Background(), ContainerSpec{Image: "alpine"})
+	if err == nil || !strings.Contains(err.Error(), "empty container ID") {
+		t.Fatalf("CreateContainer() error = %v, want an empty container ID error", err)
+	}
+}
+
+func TestCreateContainerClassifiesCommandFailure(t *testing.T) {
+	t.Parallel()
+	runner := &fakeRunner{run: func([]string) (process.Result, error) {
+		return process.Result{}, commandFailureWithStderr("image not found in registry")
+	}}
+	_, err := newClient(runner).CreateContainer(context.Background(), ContainerSpec{Image: "missing"})
+	assertClass(t, err, ClassNotFound)
+	assertExitCode(t, err, 1)
+}
+
+func TestBuildCreateArgsMapsSpecToWSLCFlags(t *testing.T) {
+	t.Parallel()
+
+	spec := ContainerSpec{
+		Name:           "bridge-test",
+		Image:          "alpine:3.20",
+		Hostname:       "box",
+		User:           "1000",
+		WorkingDir:     "/work",
+		StopSignal:     "SIGTERM",
+		Env:            []string{"A=1", "B=2"},
+		Labels:         map[string]string{"zeta": "26", "alpha": "1"},
+		Network:        "testnet",
+		NetworkAliases: []string{"alias-a", "alias-b"},
+		DNS:            []string{"1.1.1.1"},
+		DNSSearch:      []string{"example.com"},
+		DNSOptions:     []string{"ndots:2"},
+		Ulimits:        []Ulimit{{Name: "nofile", Soft: 1024, Hard: 2048}},
+		Publish:        []string{"127.0.0.1::80/tcp"},
+		Volumes:        []string{`C:\data:/data:ro`},
+		Tmpfs:          []string{"/tmp:size=64m"},
+		Memory:         1024,
+		CPUS:           1.5,
+		ShmSize:        512,
+		Cmd:            []string{"sh", "-c", "ls"},
+	}
+	want := []string{
+		"container", "create",
+		"--name", "bridge-test",
+		"--hostname", "box",
+		"--user", "1000",
+		"--workdir", "/work",
+		"--stop-signal", "SIGTERM",
+		"--env", "A=1",
+		"--env", "B=2",
+		"--label", "alpha=1",
+		"--label", "zeta=26",
+		"--network", "testnet",
+		"--network-alias", "alias-a",
+		"--network-alias", "alias-b",
+		"--dns", "1.1.1.1",
+		"--dns-search", "example.com",
+		"--dns-option", "ndots:2",
+		"--ulimit", "nofile=1024:2048",
+		"--publish", "127.0.0.1::80/tcp",
+		"--volume", `C:\data:/data:ro`,
+		"--tmpfs", "/tmp:size=64m",
+		"--memory", "1024",
+		"--cpus", "1.5",
+		"--shm-size", "512",
+		"alpine:3.20", "sh", "-c", "ls",
+	}
+	if got := buildCreateArgs(spec); !reflect.DeepEqual(got, want) {
+		t.Fatalf("buildCreateArgs() = %q, want %q", got, want)
+	}
+}
+
+func TestBuildCreateArgsAddsInteractiveTTYAndPublishAll(t *testing.T) {
+	t.Parallel()
+
+	got := buildCreateArgs(ContainerSpec{Image: "alpine", Interactive: true, TTY: true, PublishAllPorts: true})
+	want := []string{"container", "create", "--publish-all", "--interactive", "--tty", "alpine"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("buildCreateArgs() = %q, want %q", got, want)
+	}
 }
 
 func TestStartContainerRunsNativeStart(t *testing.T) {

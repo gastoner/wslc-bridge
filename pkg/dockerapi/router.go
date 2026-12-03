@@ -60,6 +60,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.listContainers(w, r)
 	case r.Method == http.MethodGet && containerRoute(path, "json"):
 		h.inspectContainer(w, r, path)
+	case r.Method == http.MethodPost && path == "/containers/create":
+		h.createContainer(w, r)
 	case r.Method == http.MethodPost && containerActionRoute(path, "start"):
 		h.containerStart(w, r, path)
 	case r.Method == http.MethodPost && containerActionRoute(path, "stop"):

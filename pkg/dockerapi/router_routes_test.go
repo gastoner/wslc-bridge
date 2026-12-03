@@ -78,6 +78,8 @@ func TestServeHTTPRoutesEverySupportedRoute(t *testing.T) {
 		{name: "container inspect", method: http.MethodGet, target: "/containers/container-id/json", wantStatus: http.StatusOK},
 		{name: "container start", method: http.MethodPost, target: "/containers/container-id/start", wantStatus: http.StatusNoContent},
 		{name: "container stop", method: http.MethodPost, target: "/containers/container-id/stop", wantStatus: http.StatusNoContent},
+		{name: "container resize", method: http.MethodPost, target: "/containers/container-id/resize?h=24&w=80", wantStatus: http.StatusOK},
+		{name: "container wait", method: http.MethodPost, target: "/containers/container-id/wait", wantStatus: http.StatusOK},
 		{name: "container remove", method: http.MethodDelete, target: "/containers/container-id", wantStatus: http.StatusNoContent},
 		{name: "exec create", method: http.MethodPost, target: "/containers/container-id/exec", body: `{"AttachStdout":true,"Cmd":["ls"]}`, wantStatus: http.StatusCreated},
 		{name: "unsupported route", method: http.MethodPost, target: "/containers/container-id/restart", wantStatus: http.StatusNotImplemented},

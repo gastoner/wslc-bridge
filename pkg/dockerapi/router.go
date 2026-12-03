@@ -22,6 +22,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"wslc-bridge/pkg/native"
 )
 
 // guestAPI is the subset of the guest Docker client the handler needs.
@@ -32,13 +34,14 @@ type guestAPI interface {
 
 // Handler serves the Docker API.
 type Handler struct {
-	guest guestAPI
+	native native.Client
+	guest  guestAPI
 }
 
-// NewHandler returns the Docker API HTTP handler backed by the guest Docker
-// API client.
-func NewHandler(guestClient guestAPI) *Handler {
-	return &Handler{guest: guestClient}
+// NewHandler returns the Docker API HTTP handler backed by the native WSLC
+// client and the guest Docker API client.
+func NewHandler(nativeClient native.Client, guestClient guestAPI) *Handler {
+	return &Handler{native: nativeClient, guest: guestClient}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -53,8 +56,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.proxy(w, r)
 	case r.Method == http.MethodGet && isDirectReadRoute(path):
 		h.proxy(w, r)
-	case r.Method == http.MethodGet && (path == "/containers/json" || containerRoute(path, "json")):
-		h.proxy(w, r)
+	case r.Method == http.MethodGet && path == "/containers/json":
+		h.listContainers(w, r)
+	case r.Method == http.MethodGet && containerRoute(path, "json"):
+		h.inspectContainer(w, r, path)
+	case r.Method == http.MethodPost && containerActionRoute(path, "start"):
+		h.containerStart(w, r, path)
+	case r.Method == http.MethodPost && containerActionRoute(path, "stop"):
+		h.containerStop(w, r, path)
+	case r.Method == http.MethodDelete && containerItemRoute(path):
+		h.containerRemove(w, r, path)
 	case r.Method == http.MethodGet && isStreamReadRoute(path):
 		h.proxy(w, r)
 	default:
@@ -109,6 +120,18 @@ func containerRoute(path, suffix string) bool {
 		return false
 	}
 	return strings.TrimSuffix(strings.TrimPrefix(path, "/containers/"), "/"+suffix) != ""
+}
+
+func containerActionRoute(path, action string) bool {
+	return containerRoute(path, action)
+}
+
+func containerItemRoute(path string) bool {
+	if !strings.HasPrefix(path, "/containers/") || path == "/containers/json" {
+		return false
+	}
+	resource := strings.TrimPrefix(path, "/containers/")
+	return resource != "" && !strings.Contains(resource, "/")
 }
 
 var _ http.Handler = (*Handler)(nil)

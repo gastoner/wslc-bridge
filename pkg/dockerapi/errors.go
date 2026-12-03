@@ -19,11 +19,14 @@
 package dockerapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 
 	"github.com/moby/moby/api/types/common"
+
+	"wslc-bridge/pkg/native"
 )
 
 var errUnsupportedAPIVersion = errors.New("Docker API versions older than 1.24 are not supported")
@@ -38,4 +41,23 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+// commandStatus maps a failed native operation to an HTTP status. WSLC error
+// interpretation happens in pkg/native; this only translates the resulting
+// classification.
+func commandStatus(err error) int {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return http.StatusGatewayTimeout
+	}
+	var nativeError *native.Error
+	if errors.As(err, &nativeError) {
+		switch nativeError.Class {
+		case native.ClassNotFound:
+			return http.StatusNotFound
+		case native.ClassConflict:
+			return http.StatusConflict
+		}
+	}
+	return http.StatusBadGateway
 }

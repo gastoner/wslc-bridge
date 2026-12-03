@@ -83,7 +83,7 @@ func (d dependencies) serve(ctx context.Context, pipeName string) error {
 		return &ExitError{Code: 5, Message: err.Error(), Err: err}
 	}
 	tracker := newConnectionTracker()
-	api := dockerapi.NewHandler(guestClient)
+	api := dockerapi.NewHandler(d.newNativeClient(runtimeInfo.WSLCPath, runtimeInfo.WSLPath), guestClient)
 	server := &http.Server{
 		Handler:           api,
 		ReadHeaderTimeout: 10 * time.Second,

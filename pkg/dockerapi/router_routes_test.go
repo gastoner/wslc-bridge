@@ -24,6 +24,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"wslc-bridge/pkg/native"
 )
 
 func guestResponse(status int, body string) *http.Response {
@@ -36,6 +38,10 @@ func guestResponse(status int, body string) *http.Response {
 
 func TestServeHTTPRoutesEverySupportedRoute(t *testing.T) {
 	t.Parallel()
+	nativeRuntime := &fakeNativeRuntime{containers: []native.ContainerListItem{{
+		ID: "container-id", State: "running",
+		Ports: map[string][]native.PortBinding{"80/tcp": {{HostIP: "127.0.0.1", HostPort: "49152"}}},
+	}}}
 	guestClient := fakeGuestClient(func(request *http.Request) (*http.Response, error) {
 		switch {
 		case request.Method == http.MethodGet && request.URL.Path == "/containers/json":
@@ -48,7 +54,7 @@ func TestServeHTTPRoutesEverySupportedRoute(t *testing.T) {
 			return guestResponse(http.StatusOK, `{"proxied":true}`), nil
 		}
 	})
-	handler := NewHandler(guestClient)
+	handler := NewHandler(nativeRuntime, guestClient)
 
 	tests := []struct {
 		name       string
@@ -69,8 +75,12 @@ func TestServeHTTPRoutesEverySupportedRoute(t *testing.T) {
 		{name: "container logs", method: http.MethodGet, target: "/containers/container-id/logs", wantStatus: http.StatusOK},
 		{name: "container list", method: http.MethodGet, target: "/containers/json", wantStatus: http.StatusOK},
 		{name: "container inspect", method: http.MethodGet, target: "/containers/container-id/json", wantStatus: http.StatusOK},
+		{name: "container start", method: http.MethodPost, target: "/containers/container-id/start", wantStatus: http.StatusNoContent},
+		{name: "container stop", method: http.MethodPost, target: "/containers/container-id/stop", wantStatus: http.StatusNoContent},
+		{name: "container remove", method: http.MethodDelete, target: "/containers/container-id", wantStatus: http.StatusNoContent},
 		{name: "unsupported route", method: http.MethodPost, target: "/containers/container-id/restart", wantStatus: http.StatusNotImplemented},
 	}
+	// The subtests share one stateful fake runtime, so they run sequentially.
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			var body io.Reader
@@ -84,5 +94,22 @@ func TestServeHTTPRoutesEverySupportedRoute(t *testing.T) {
 					test.method, test.target, response.Code, test.wantStatus, response.Body.String())
 			}
 		})
+	}
+}
+
+func TestContainerListOverlaysNativePorts(t *testing.T) {
+	t.Parallel()
+	nativeRuntime := &fakeNativeRuntime{containers: []native.ContainerListItem{{
+		ID: "container-id", State: "running",
+		Ports: map[string][]native.PortBinding{"80/tcp": {{HostIP: "127.0.0.1", HostPort: "49152"}}},
+	}}}
+	guestClient := fakeGuestClient(func(request *http.Request) (*http.Response, error) {
+		return guestResponse(http.StatusOK, `[{"Id":"container-id","State":"running"}]`), nil
+	})
+	handler := NewHandler(nativeRuntime, guestClient)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/containers/json", nil))
+	if !strings.Contains(response.Body.String(), "49152") {
+		t.Fatalf("container list did not overlay native ports: %s", response.Body.String())
 	}
 }

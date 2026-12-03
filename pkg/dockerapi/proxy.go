@@ -20,10 +20,13 @@ package dockerapi
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 )
+
+const maxJSONResponseBytes = 32 << 20
 
 func (h *Handler) proxy(w http.ResponseWriter, r *http.Request) {
 	response, err := h.doGuest(r.Context(), r)
@@ -66,6 +69,17 @@ func copyResponseHeaders(destination, source http.Header) {
 			destination.Add(key, value)
 		}
 	}
+}
+
+func readBounded(body io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, maxJSONResponseBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxJSONResponseBytes {
+		return nil, fmt.Errorf("Docker JSON response exceeds %d bytes", maxJSONResponseBytes)
+	}
+	return data, nil
 }
 
 type flushWriter struct {

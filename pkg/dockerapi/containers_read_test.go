@@ -36,6 +36,7 @@ import (
 type fakeNativeRuntime struct {
 	containers  []native.ContainerListItem
 	listError   error
+	created     []native.ContainerSpec
 	started     []string
 	startError  error
 	stopped     []native.StopSpec
@@ -48,6 +49,11 @@ var _ native.Client = (*fakeNativeRuntime)(nil)
 
 func (f *fakeNativeRuntime) ListContainers(context.Context) ([]native.ContainerListItem, error) {
 	return f.containers, f.listError
+}
+
+func (f *fakeNativeRuntime) CreateContainer(_ context.Context, spec native.ContainerSpec) (string, error) {
+	f.created = append(f.created, spec)
+	return "container-id", nil
 }
 
 func (f *fakeNativeRuntime) StartContainer(_ context.Context, id string) error {

@@ -75,6 +75,7 @@ func TestServeHTTPRoutesEverySupportedRoute(t *testing.T) {
 		{name: "container logs", method: http.MethodGet, target: "/containers/container-id/logs", wantStatus: http.StatusOK},
 		{name: "container list", method: http.MethodGet, target: "/containers/json", wantStatus: http.StatusOK},
 		{name: "container inspect", method: http.MethodGet, target: "/containers/container-id/json", wantStatus: http.StatusOK},
+		{name: "container create", method: http.MethodPost, target: "/containers/create?name=created", body: `{"Image":"alpine:3.20","Cmd":["sh"]}`, wantStatus: http.StatusCreated},
 		{name: "container start", method: http.MethodPost, target: "/containers/container-id/start", wantStatus: http.StatusNoContent},
 		{name: "container stop", method: http.MethodPost, target: "/containers/container-id/stop", wantStatus: http.StatusNoContent},
 		{name: "container remove", method: http.MethodDelete, target: "/containers/container-id", wantStatus: http.StatusNoContent},
@@ -111,5 +112,18 @@ func TestContainerListOverlaysNativePorts(t *testing.T) {
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/containers/json", nil))
 	if !strings.Contains(response.Body.String(), "49152") {
 		t.Fatalf("container list did not overlay native ports: %s", response.Body.String())
+	}
+}
+
+func TestCreateContainerRejectsUnknownImage(t *testing.T) {
+	t.Parallel()
+	guestClient := fakeGuestClient(func(request *http.Request) (*http.Response, error) {
+		return guestResponse(http.StatusNotFound, `{"message":"no such image"}`), nil
+	})
+	handler := NewHandler(&fakeNativeRuntime{}, guestClient)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/containers/create", strings.NewReader(`{"Image":"missing:latest","Cmd":["sh"]}`)))
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("create with a missing image returned %d, want 404: %s", response.Code, response.Body.String())
 	}
 }

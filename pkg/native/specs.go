@@ -18,6 +18,45 @@
 
 package native
 
+// ContainerSpec describes a container to create with WSLC. Callers validate
+// Docker-specific semantics and build a spec; native turns it into wslc.exe
+// arguments. The spec only covers the feature set the bridge supports.
+type ContainerSpec struct {
+	Name            string
+	Image           string
+	Hostname        string
+	Domainname      string
+	User            string
+	WorkingDir      string
+	StopSignal      string
+	Entrypoint      string
+	Env             []string
+	Labels          map[string]string
+	Network         string
+	NetworkAliases  []string
+	DNS             []string
+	DNSSearch       []string
+	DNSOptions      []string
+	Ulimits         []Ulimit
+	Publish         []string
+	Volumes         []string
+	Tmpfs           []string
+	Memory          int64
+	CPUS            float64
+	ShmSize         int64
+	Interactive     bool
+	TTY             bool
+	PublishAllPorts bool
+	Cmd             []string
+}
+
+// Ulimit is a container resource limit.
+type Ulimit struct {
+	Name string
+	Soft int64
+	Hard int64
+}
+
 // StopSpec describes how to stop a container.
 type StopSpec struct {
 	ID             string

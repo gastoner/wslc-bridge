@@ -46,6 +46,7 @@ type fakeNativeRuntime struct {
 	pulled          []string
 	createdNetworks []native.NetworkSpec
 	removedNetworks []string
+	execFunc        func(ctx context.Context, id string, command []string, stdout, stderr io.Writer) (int, error)
 }
 
 var _ native.Client = (*fakeNativeRuntime)(nil)
@@ -87,6 +88,13 @@ func (f *fakeNativeRuntime) CreateNetwork(_ context.Context, spec native.Network
 func (f *fakeNativeRuntime) RemoveNetwork(_ context.Context, name string, _ bool) error {
 	f.removedNetworks = append(f.removedNetworks, name)
 	return nil
+}
+
+func (f *fakeNativeRuntime) ExecContainer(ctx context.Context, id string, command []string, stdout, stderr io.Writer) (int, error) {
+	if f.execFunc != nil {
+		return f.execFunc(ctx, id, command, stdout, stderr)
+	}
+	return 0, nil
 }
 
 // nativeClassError builds a classified native error for handler tests.

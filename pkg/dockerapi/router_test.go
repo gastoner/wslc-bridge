@@ -83,7 +83,7 @@ func TestPingIsProxiedOverGuestTransport(t *testing.T) {
 		}
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/plain"}}, Body: io.NopCloser(strings.NewReader("OK"))}, nil
 	})
-	handler := NewHandler(guestClient)
+	handler := NewHandler(&fakeNativeRuntime{}, guestClient)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/_ping", nil))
 	if response.Code != http.StatusOK || response.Body.String() != "OK" {
@@ -100,7 +100,7 @@ func TestVersionedPingPreservesSupportedAPIPrefixForGuest(t *testing.T) {
 		}
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("OK"))}, nil
 	})
-	handler := NewHandler(guestClient)
+	handler := NewHandler(&fakeNativeRuntime{}, guestClient)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1.44/_ping", nil))
 	if response.Code != http.StatusOK {
@@ -115,7 +115,7 @@ func TestUnsupportedAPIVersionDoesNotReachGuest(t *testing.T) {
 		t.Fatal("unsupported API version reached guest")
 		return nil, nil
 	})
-	handler := NewHandler(guestClient)
+	handler := NewHandler(&fakeNativeRuntime{}, guestClient)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1.23/_ping", nil))
 	if response.Code != http.StatusBadRequest {
@@ -134,7 +134,7 @@ func TestStreamingReadFlushesHeadersBeforeWaitingForFirstPayload(t *testing.T) {
 			Body:       &orderedBody{events: &events},
 		}, nil
 	})
-	handler := NewHandler(guestClient)
+	handler := NewHandler(&fakeNativeRuntime{}, guestClient)
 	writer := &orderedResponseWriter{header: make(http.Header), events: &events}
 	handler.ServeHTTP(writer, httptest.NewRequest(http.MethodGet, "/events", nil))
 

@@ -29,6 +29,7 @@ import (
 	"testing"
 
 	"wslc-bridge/pkg/guest"
+	"wslc-bridge/pkg/native"
 	"wslc-bridge/pkg/process"
 )
 
@@ -120,6 +121,12 @@ func fakeDependencies(t *testing.T, runner *fakeRunner, guestClient fakeGuestCli
 				t.Errorf("newGuestClient(%q), want %q", wslcPath, fakeWSLCPath)
 			}
 			return newFakeGuestClient(guestClient)
+		},
+		newNativeClient: func(wslcPath, wslPath string) native.Client {
+			if wslcPath != fakeWSLCPath || wslPath != fakeWSLPath {
+				t.Errorf("newNativeClient(%q, %q), want the detected paths", wslcPath, wslPath)
+			}
+			return native.NewClient(wslcPath, wslPath)
 		},
 		listenPipe: func(string) (net.Listener, error) {
 			return nil, errors.New("listenPipe not configured")

@@ -25,6 +25,7 @@ import (
 	"runtime"
 
 	"wslc-bridge/pkg/guest"
+	"wslc-bridge/pkg/native"
 	"wslc-bridge/pkg/platform"
 	"wslc-bridge/pkg/process"
 )
@@ -32,21 +33,23 @@ import (
 // dependencies are the external services used by DetectRuntime, Doctor and
 // Serve. Tests replace them with fakes.
 type dependencies struct {
-	goos           string
-	lookPath       func(file string) (string, error)
-	newRunner      func(wslcPath, wslPath string) process.Runner
-	newGuestClient func(wslcPath string) *guest.Client
-	listenPipe     func(name string) (net.Listener, error)
-	stdout         io.Writer
+	goos            string
+	lookPath        func(file string) (string, error)
+	newRunner       func(wslcPath, wslPath string) process.Runner
+	newGuestClient  func(wslcPath string) *guest.Client
+	newNativeClient func(wslcPath, wslPath string) native.Client
+	listenPipe      func(name string) (net.Listener, error)
+	stdout          io.Writer
 }
 
 func defaultDependencies() dependencies {
 	return dependencies{
-		goos:           runtime.GOOS,
-		lookPath:       exec.LookPath,
-		newRunner:      process.NewRunner,
-		newGuestClient: guest.NewClient,
-		listenPipe:     platform.ListenPipe,
-		stdout:         stdoutWriter{},
+		goos:            runtime.GOOS,
+		lookPath:        exec.LookPath,
+		newRunner:       process.NewRunner,
+		newGuestClient:  guest.NewClient,
+		newNativeClient: native.NewClient,
+		listenPipe:      platform.ListenPipe,
+		stdout:          stdoutWriter{},
 	}
 }

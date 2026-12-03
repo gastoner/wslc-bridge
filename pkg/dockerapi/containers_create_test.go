@@ -98,6 +98,23 @@ func TestBuildContainerSpecAcceptsZeroValuedClientDefaults(t *testing.T) {
 	}
 }
 
+func TestBuildContainerSpecIgnoresDockerCLIAttachDefaults(t *testing.T) {
+	t.Parallel()
+
+	var request createRequest
+	body := `{"Image":"alpine","AttachStdin":true,"AttachStdout":true,"AttachStderr":true,"StdinOnce":true,"OpenStdin":true,"Tty":true,"HostConfig":{"ConsoleSize":[24,80],"RestartPolicy":{"Name":"no"}}}`
+	if err := json.Unmarshal([]byte(body), &request); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := buildContainerSpec(request, "")
+	if err != nil {
+		t.Fatalf("buildContainerSpec() rejected Docker CLI attach defaults: %v", err)
+	}
+	if !reflect.DeepEqual(spec, native.ContainerSpec{Image: "alpine", Interactive: true, TTY: true}) {
+		t.Fatalf("unexpected spec: %#v", spec)
+	}
+}
+
 func TestBuildContainerSpecAcceptsPodmanDesktopStartControlWithoutStartingContainer(t *testing.T) {
 	t.Parallel()
 

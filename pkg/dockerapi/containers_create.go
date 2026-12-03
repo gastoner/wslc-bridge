@@ -102,11 +102,17 @@ func buildContainerSpec(request createRequest, name string) (native.ContainerSpe
 	if request.MacAddress != "" || request.StopTimeout != nil || request.HostConfig.Init != nil {
 		return native.ContainerSpec{}, errors.New("requested container configuration is not supported by WSLC v1")
 	}
-	if field := unsupportedField(request.Config, "Hostname", "Domainname", "User", "Image", "ExposedPorts", "Tty", "OpenStdin", "Env", "Cmd", "WorkingDir", "Entrypoint", "Labels", "StopSignal"); field != "" {
+	// Attach flags, StdinOnce and ConsoleSize only shape the client's attach
+	// session, which the guest daemon serves, so they are accepted and ignored.
+	if field := unsupportedField(request.Config, "Hostname", "Domainname", "User", "Image", "ExposedPorts", "Tty", "OpenStdin", "AttachStdin", "AttachStdout", "AttachStderr", "StdinOnce", "Env", "Cmd", "WorkingDir", "Entrypoint", "Labels", "StopSignal"); field != "" {
 		return native.ContainerSpec{}, fmt.Errorf("container config field %q is not supported by WSLC v1", field)
 	}
 	hostConfig := request.HostConfig.HostConfig
-	if field := unsupportedField(hostConfig, "Binds", "Mounts", "PortBindings", "PublishAllPorts", "NetworkMode", "DNS", "DNSOptions", "DNSSearch", "Tmpfs", "ShmSize", "Memory", "NanoCPUs", "Ulimits"); field != "" {
+	// The Docker CLI always sends the "no" restart policy, which means unset.
+	if hostConfig.RestartPolicy.IsNone() {
+		hostConfig.RestartPolicy = container.RestartPolicy{}
+	}
+	if field := unsupportedField(hostConfig, "Binds", "Mounts", "PortBindings", "PublishAllPorts", "NetworkMode", "DNS", "DNSOptions", "DNSSearch", "Tmpfs", "ShmSize", "Memory", "NanoCPUs", "Ulimits", "ConsoleSize"); field != "" {
 		return native.ContainerSpec{}, fmt.Errorf("HostConfig field %q is not supported by WSLC v1", field)
 	}
 	if hostConfig.Memory < 0 || hostConfig.NanoCPUs < 0 || hostConfig.ShmSize < 0 {

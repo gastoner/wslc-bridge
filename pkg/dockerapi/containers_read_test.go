@@ -34,14 +34,17 @@ import (
 
 // fakeNativeRuntime records the typed operations the handler performs.
 type fakeNativeRuntime struct {
-	containers  []native.ContainerListItem
-	listError   error
-	started     []string
-	startError  error
-	stopped     []native.StopSpec
-	stopError   error
-	removed     []native.RemoveSpec
-	removeError error
+	containers      []native.ContainerListItem
+	listError       error
+	started         []string
+	startError      error
+	stopped         []native.StopSpec
+	stopError       error
+	removed         []native.RemoveSpec
+	removeError     error
+	pulled          []string
+	createdNetworks []native.NetworkSpec
+	removedNetworks []string
 }
 
 var _ native.Client = (*fakeNativeRuntime)(nil)
@@ -63,6 +66,21 @@ func (f *fakeNativeRuntime) StopContainer(_ context.Context, spec native.StopSpe
 func (f *fakeNativeRuntime) RemoveContainer(_ context.Context, spec native.RemoveSpec) error {
 	f.removed = append(f.removed, spec)
 	return f.removeError
+}
+
+func (f *fakeNativeRuntime) PullImage(_ context.Context, reference string) error {
+	f.pulled = append(f.pulled, reference)
+	return nil
+}
+
+func (f *fakeNativeRuntime) CreateNetwork(_ context.Context, spec native.NetworkSpec) (string, error) {
+	f.createdNetworks = append(f.createdNetworks, spec)
+	return "network-id", nil
+}
+
+func (f *fakeNativeRuntime) RemoveNetwork(_ context.Context, name string, _ bool) error {
+	f.removedNetworks = append(f.removedNetworks, name)
+	return nil
 }
 
 // nativeClassError builds a classified native error for handler tests.

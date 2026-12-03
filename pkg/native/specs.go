@@ -30,3 +30,11 @@ type RemoveSpec struct {
 	ID    string
 	Force bool
 }
+
+// NetworkSpec describes a network to create.
+type NetworkSpec struct {
+	Name    string
+	Driver  string
+	Options map[string]string
+	Labels  map[string]string
+}

@@ -78,6 +78,10 @@ func TestServeHTTPRoutesEverySupportedRoute(t *testing.T) {
 		{name: "container start", method: http.MethodPost, target: "/containers/container-id/start", wantStatus: http.StatusNoContent},
 		{name: "container stop", method: http.MethodPost, target: "/containers/container-id/stop", wantStatus: http.StatusNoContent},
 		{name: "container remove", method: http.MethodDelete, target: "/containers/container-id", wantStatus: http.StatusNoContent},
+		{name: "network create", method: http.MethodPost, target: "/networks/create", body: `{"Name":"testnet"}`, wantStatus: http.StatusCreated},
+		{name: "network create IPv6", method: http.MethodPost, target: "/networks/create", body: `{"Name":"ipv6net","EnableIPv6":true}`, wantStatus: http.StatusNotImplemented},
+		{name: "network remove", method: http.MethodDelete, target: "/networks/testnet", wantStatus: http.StatusNoContent},
+		{name: "image pull", method: http.MethodPost, target: "/images/create?fromImage=alpine:3.20", wantStatus: http.StatusOK},
 		{name: "unsupported route", method: http.MethodPost, target: "/containers/container-id/restart", wantStatus: http.StatusNotImplemented},
 	}
 	// The subtests share one stateful fake runtime, so they run sequentially.

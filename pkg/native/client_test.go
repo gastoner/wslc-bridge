@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -230,6 +231,108 @@ func TestRemoveContainerClassifiesConflict(t *testing.T) {
 	}}
 	err := newClient(runner).RemoveContainer(context.Background(), RemoveSpec{ID: "container-id"})
 	assertClass(t, err, ClassConflict)
+}
+
+func TestPullImageSucceeds(t *testing.T) {
+	t.Parallel()
+	runner := &fakeRunner{run: respondWith("")}
+	if err := newClient(runner).PullImage(context.Background(), "alpine:3.20"); err != nil {
+		t.Fatal(err)
+	}
+	assertCalls(t, runner, []string{"image", "pull", "alpine:3.20"})
+}
+
+func TestPullImagePropagatesCommandFailure(t *testing.T) {
+	t.Parallel()
+	runner := &fakeRunner{run: func([]string) (process.Result, error) { return process.Result{}, commandFailure(9) }}
+	err := newClient(runner).PullImage(context.Background(), "fail:latest")
+	assertExitCode(t, err, 9)
+}
+
+func TestCreateNetwork(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		createErr   error
+		inspect     string
+		inspectErr  error
+		wantID      string
+		wantCode    int
+		wantMessage string
+		wantCalls   [][]string
+	}{
+		{name: "returns inspected ID", inspect: `[{"ID":"net-42"}]`, wantID: "net-42"},
+		{name: "accepts legacy Id field", inspect: `[{"Id":"net-legacy"}]`, wantID: "net-legacy"},
+		{name: "propagates create failure", createErr: commandFailure(6), wantCode: 6, wantCalls: [][]string{{"network", "create", "testnet"}}},
+		{name: "propagates inspect failure", inspectErr: commandFailure(5), wantCode: 5},
+		{name: "rejects undecodable inspect output", inspect: "not-json", wantMessage: "decode wslc network inspect"},
+		{name: "rejects empty inspect output", inspect: "[]", wantMessage: "no network ID"},
+		{name: "rejects inspect output without ID", inspect: `[{}]`, wantMessage: "no network ID"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			runner := &fakeRunner{run: func(args []string) (process.Result, error) {
+				if args[1] == "create" {
+					return process.Result{}, test.createErr
+				}
+				return process.Result{Stdout: []byte(test.inspect)}, test.inspectErr
+			}}
+			spec := NetworkSpec{Name: "testnet"}
+			id, err := newClient(runner).CreateNetwork(context.Background(), spec)
+			wantCalls := test.wantCalls
+			if wantCalls == nil {
+				wantCalls = [][]string{{"network", "create", "testnet"}, {"network", "inspect", "testnet"}}
+			}
+			assertCalls(t, runner, wantCalls...)
+			switch {
+			case test.wantCode != 0:
+				assertExitCode(t, err, test.wantCode)
+			case test.wantMessage != "":
+				if err == nil || !strings.Contains(err.Error(), test.wantMessage) {
+					t.Fatalf("CreateNetwork() error = %v, want it to contain %q", err, test.wantMessage)
+				}
+			case err != nil:
+				t.Fatal(err)
+			case id != test.wantID:
+				t.Fatalf("CreateNetwork() = %q, want %q", id, test.wantID)
+			}
+		})
+	}
+}
+
+func TestCreateNetworkMapsSpecToWSLCFlags(t *testing.T) {
+	t.Parallel()
+
+	runner := &fakeRunner{run: func(args []string) (process.Result, error) {
+		if args[1] == "inspect" {
+			return process.Result{Stdout: []byte(`[{"ID":"net-42"}]`)}, nil
+		}
+		return process.Result{}, nil
+	}}
+	spec := NetworkSpec{
+		Name:    "testnet",
+		Driver:  "bridge",
+		Options: map[string]string{"b": "2", "a": "1"},
+		Labels:  map[string]string{"y": "2", "x": "1"},
+	}
+	if _, err := newClient(runner).CreateNetwork(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	assertCalls(t, runner,
+		[]string{"network", "create", "--driver", "bridge", "--opt", "a=1", "--opt", "b=2", "--label", "x=1", "--label", "y=2", "testnet"},
+		[]string{"network", "inspect", "testnet"},
+	)
+}
+
+func TestRemoveNetworkBuildsForceArgument(t *testing.T) {
+	t.Parallel()
+
+	runner := &fakeRunner{run: respondWith("")}
+	if err := newClient(runner).RemoveNetwork(context.Background(), "testnet", true); err != nil {
+		t.Fatal(err)
+	}
+	assertCalls(t, runner, []string{"network", "remove", "--force", "testnet"})
 }
 
 func TestCommandErrorClassification(t *testing.T) {

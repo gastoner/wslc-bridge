@@ -20,25 +20,41 @@ package dockerapi
 
 import (
 	"encoding/json"
+	"net/netip"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/network"
+
 	"wslc-bridge/pkg/native"
 )
+
+func mustPort(t *testing.T, value string) network.Port {
+	t.Helper()
+	port, err := network.ParsePort(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return port
+}
 
 func TestBuildContainerSpecMapsWindowsBindAndPublishedPorts(t *testing.T) {
 	t.Parallel()
 
-	request := dockerCreateRequest{
-		Image: "alpine:3.20",
-		Cmd:   []string{"sh", "-c", "cat /data/file"},
-		HostConfig: dockerHostConfig{
-			Binds: []string{`C:\Users\test user\files:/data:ro`},
-			PortBindings: map[string][]dockerPortBinding{
-				"80/tcp": {{HostIP: "127.0.0.1", HostPort: "0"}},
-			},
+	request := createRequest{
+		Config: container.Config{
+			Image: "alpine:3.20",
+			Cmd:   []string{"sh", "-c", "cat /data/file"},
 		},
+		HostConfig: createHostConfig{HostConfig: container.HostConfig{
+			Binds: []string{`C:\Users\test user\files:/data:ro`},
+			PortBindings: network.PortMap{
+				mustPort(t, "80/tcp"): {{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: "0"}},
+			},
+		}},
 	}
 	spec, err := buildContainerSpec(request, "bridge-test")
 	if err != nil {
@@ -56,20 +72,36 @@ func TestBuildContainerSpecMapsWindowsBindAndPublishedPorts(t *testing.T) {
 	}
 }
 
-func TestDecodeCreateRejectsUnknownMeaningfulHostConfig(t *testing.T) {
+func TestBuildContainerSpecRejectsUnsupportedHostConfigNamingField(t *testing.T) {
 	t.Parallel()
 
-	var request dockerCreateRequest
-	err := json.Unmarshal([]byte(`{"Image":"alpine","HostConfig":{"CgroupNamespace":"host"}}`), &request)
-	if err == nil || !strings.Contains(err.Error(), "CgroupNamespace") {
-		t.Fatalf("expected unsupported host config error, got %v", err)
+	var request createRequest
+	if err := json.Unmarshal([]byte(`{"Image":"alpine","HostConfig":{"CgroupnsMode":"host"}}`), &request); err != nil {
+		t.Fatal(err)
+	}
+	_, err := buildContainerSpec(request, "")
+	if err == nil || !strings.Contains(err.Error(), "CgroupnsMode") {
+		t.Fatalf("expected unsupported host config error naming CgroupnsMode, got %v", err)
+	}
+}
+
+func TestBuildContainerSpecAcceptsZeroValuedClientDefaults(t *testing.T) {
+	t.Parallel()
+
+	var request createRequest
+	body := `{"Image":"alpine","HostConfig":{"ConsoleSize":[0,0],"LogConfig":{"Type":"","Config":{}},"Init":null},"NetworkingConfig":{"EndpointsConfig":{"testnet":{"IPAMConfig":{}}}}}`
+	if err := json.Unmarshal([]byte(body), &request); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buildContainerSpec(request, ""); err != nil {
+		t.Fatalf("buildContainerSpec() rejected zero-valued defaults: %v", err)
 	}
 }
 
 func TestBuildContainerSpecAcceptsPodmanDesktopStartControlWithoutStartingContainer(t *testing.T) {
 	t.Parallel()
 
-	var request dockerCreateRequest
+	var request createRequest
 	if err := json.Unmarshal([]byte(`{"Image":"alpine","start":true}`), &request); err != nil {
 		t.Fatal(err)
 	}
@@ -88,10 +120,12 @@ func TestBuildContainerSpecAcceptsPodmanDesktopStartControlWithoutStartingContai
 func TestBuildContainerSpecRejectsUnsupportedMeaningfulSemantics(t *testing.T) {
 	t.Parallel()
 
-	tests := []dockerCreateRequest{
-		{Image: "alpine", Entrypoint: []string{"one", "two"}},
-		{Image: "alpine", HostConfig: dockerHostConfig{Privileged: true}},
-		{Image: "alpine", HostConfig: dockerHostConfig{RestartPolicy: dockerRestartPolicy{Name: "always"}}},
+	tests := []createRequest{
+		{Config: container.Config{Image: "alpine", Entrypoint: []string{"one", "two"}}},
+		{Config: container.Config{Image: "alpine"}, HostConfig: createHostConfig{HostConfig: container.HostConfig{Privileged: true}}},
+		{Config: container.Config{Image: "alpine"}, HostConfig: createHostConfig{HostConfig: container.HostConfig{RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyAlways}}}},
+		{Config: container.Config{Image: "alpine", StopTimeout: new(int)}},
+		{Config: container.Config{Image: "alpine"}, HostConfig: createHostConfig{HostConfig: container.HostConfig{Init: new(bool)}}},
 	}
 	for _, request := range tests {
 		if _, err := buildContainerSpec(request, ""); err == nil {
@@ -103,11 +137,11 @@ func TestBuildContainerSpecRejectsUnsupportedMeaningfulSemantics(t *testing.T) {
 func TestBuildContainerSpecReadsMountsFromHostConfig(t *testing.T) {
 	t.Parallel()
 
-	request := dockerCreateRequest{
-		Image: "alpine",
-		HostConfig: dockerHostConfig{
-			Mounts: []dockerMount{{Type: "bind", Source: `C:\tmp\input`, Target: "/data", ReadOnly: true}},
-		},
+	request := createRequest{
+		Config: container.Config{Image: "alpine"},
+		HostConfig: createHostConfig{HostConfig: container.HostConfig{
+			Mounts: []mount.Mount{{Type: mount.TypeBind, Source: `C:\tmp\input`, Target: "/data", ReadOnly: true}},
+		}},
 	}
 	spec, err := buildContainerSpec(request, "")
 	if err != nil {
@@ -122,13 +156,13 @@ func TestBuildContainerSpecReadsMountsFromHostConfig(t *testing.T) {
 func TestBuildContainerSpecResolvesNetworkAndConvertsNanoCPUs(t *testing.T) {
 	t.Parallel()
 
-	request := dockerCreateRequest{
-		Image: "alpine",
-		HostConfig: dockerHostConfig{
-			CPUS: 1.5e9,
-		},
-		NetworkingConfig: dockerNetworkingConfig{
-			EndpointsConfig: map[string]dockerEndpointConfig{
+	request := createRequest{
+		Config: container.Config{Image: "alpine"},
+		HostConfig: createHostConfig{HostConfig: container.HostConfig{
+			Resources: container.Resources{NanoCPUs: 1.5e9},
+		}},
+		NetworkingConfig: network.NetworkingConfig{
+			EndpointsConfig: map[string]*network.EndpointSettings{
 				"testnet": {Aliases: []string{"alias"}},
 			},
 		},
@@ -151,11 +185,39 @@ func TestBuildContainerSpecResolvesNetworkAndConvertsNanoCPUs(t *testing.T) {
 func TestDockerPublishSpecRejectsInvalidAddressAndPort(t *testing.T) {
 	t.Parallel()
 
-	if _, err := dockerPublishSpec("80/tcp", dockerPortBinding{HostIP: "not-an-ip", HostPort: "1234"}); err == nil {
+	var request createRequest
+	if err := json.Unmarshal([]byte(`{"Image":"alpine","HostConfig":{"PortBindings":{"80/tcp":[{"HostIp":"not-an-ip"}]}}}`), &request); err == nil {
 		t.Fatal("expected invalid address to fail")
 	}
-	if _, err := dockerPublishSpec("80/tcp", dockerPortBinding{HostIP: "127.0.0.1", HostPort: "65536"}); err == nil {
+	port := mustPort(t, "80/tcp")
+	if _, err := dockerPublishSpec(port, network.PortBinding{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: "65536"}); err == nil {
 		t.Fatal("expected invalid host port to fail")
+	}
+	if _, err := dockerPublishSpec(port, network.PortBinding{HostIP: netip.MustParseAddr("::1")}); err == nil {
+		t.Fatal("expected IPv6 host IP to fail")
+	}
+}
+
+func TestUnsupportedField(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{name: "supported field set", value: container.HostConfig{Binds: []string{"a:/b"}}, want: ""},
+		{name: "unsupported field set", value: container.HostConfig{Privileged: true}, want: "Privileged"},
+		{name: "embedded field uses JSON name", value: container.HostConfig{Resources: container.Resources{CPUShares: 2}}, want: "CpuShares"},
+		{name: "empty map", value: container.HostConfig{Sysctls: map[string]string{}}, want: ""},
+		{name: "pointer to empty struct", value: network.EndpointSettings{IPAMConfig: &network.EndpointIPAMConfig{}}, want: ""},
+		{name: "pointer to zero scalar", value: container.HostConfig{Resources: container.Resources{OomKillDisable: new(bool)}}, want: ""},
+		{name: "port key set", value: container.Config{ExposedPorts: network.PortSet{mustPort(t, "80/tcp"): {}}}, want: "ExposedPorts"},
+	}
+	for _, test := range tests {
+		if got := unsupportedField(test.value, "Binds"); got != test.want {
+			t.Errorf("%s: unsupportedField() = %q, want %q", test.name, got, test.want)
+		}
 	}
 }
 

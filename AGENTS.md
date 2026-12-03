@@ -109,6 +109,7 @@ All source files must include the Apache License 2.0 copyright header with Red H
 ## Dependencies
 
 - Cobra (github.com/spf13/cobra): CLI framework
+- github.com/moby/moby/api (v1.57.0): Docker Engine API types; Docker request and response bodies use these types instead of hand-written structs
 - Go 1.26+
 
 ## Testing

@@ -27,29 +27,16 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/moby/moby/api/types/common"
+	"github.com/moby/moby/api/types/container"
+
 	"wslc-bridge/pkg/execstore"
 	"wslc-bridge/pkg/process"
 )
 
-type execCreateRequest struct {
-	AttachStdin  bool     `json:"AttachStdin"`
-	AttachStdout bool     `json:"AttachStdout"`
-	AttachStderr bool     `json:"AttachStderr"`
-	Tty          bool     `json:"Tty"`
-	Cmd          []string `json:"Cmd"`
-	Env          []string `json:"Env"`
-	WorkingDir   string   `json:"WorkingDir"`
-	User         string   `json:"User"`
-}
-
-type execStartRequest struct {
-	Detach bool `json:"Detach"`
-	Tty    bool `json:"Tty"`
-}
-
 func (h *Handler) createExec(w http.ResponseWriter, r *http.Request, path string) {
 	containerID := strings.TrimSuffix(strings.TrimPrefix(path, "/containers/"), "/exec")
-	var request execCreateRequest
+	var request container.ExecCreateRequest
 	if err := decodeRequest(r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -58,7 +45,7 @@ func (h *Handler) createExec(w http.ResponseWriter, r *http.Request, path string
 		writeError(w, http.StatusBadRequest, "Cmd must contain at least one executable")
 		return
 	}
-	if request.AttachStdin || request.Tty || len(request.Env) > 0 || request.WorkingDir != "" || request.User != "" {
+	if request.AttachStdin || request.Tty || request.Privileged || len(request.Env) > 0 || request.WorkingDir != "" || request.User != "" {
 		writeError(w, http.StatusNotImplemented, "interactive exec and exec environment/user/working-directory overrides are not supported")
 		return
 	}
@@ -80,7 +67,7 @@ func (h *Handler) createExec(w http.ResponseWriter, r *http.Request, path string
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]string{"Id": record.ID})
+	writeJSON(w, http.StatusCreated, common.IDResponse{ID: record.ID})
 }
 
 func (h *Handler) startExec(w http.ResponseWriter, r *http.Request, path string) {
@@ -90,7 +77,7 @@ func (h *Handler) startExec(w http.ResponseWriter, r *http.Request, path string)
 		writeError(w, http.StatusNotFound, "exec instance not found")
 		return
 	}
-	var request execStartRequest
+	var request container.ExecStartRequest
 	if r.Body != nil && r.ContentLength != 0 {
 		if err := decodeRequest(r, &request); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -166,12 +153,12 @@ func (h *Handler) inspectExec(w http.ResponseWriter, _ *http.Request, path strin
 		writeError(w, http.StatusNotFound, "exec instance not found")
 		return
 	}
-	response := map[string]any{
-		"ID":            record.ID,
-		"ContainerID":   record.ContainerID,
-		"Running":       record.State == execstore.Running,
-		"ExitCode":      record.ExitCode,
-		"ProcessConfig": map[string]any{"entrypoint": firstCommand(record.Cmd), "arguments": remainingCommand(record.Cmd), "tty": false, "privileged": false, "user": ""},
+	response := container.ExecInspectResponse{
+		ID:            record.ID,
+		ContainerID:   record.ContainerID,
+		Running:       record.State == execstore.Running,
+		ExitCode:      record.ExitCode,
+		ProcessConfig: &container.ExecProcessConfig{Entrypoint: firstCommand(record.Cmd), Arguments: remainingCommand(record.Cmd)},
 	}
 	writeJSON(w, http.StatusOK, response)
 }

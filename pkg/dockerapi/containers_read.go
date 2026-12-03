@@ -27,15 +27,11 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/moby/moby/api/types/container"
+
 	"wslc-bridge/pkg/native"
 	"wslc-bridge/pkg/overlay"
 )
-
-type guestContainerSummary struct {
-	ID    string `json:"Id"`
-	IDAlt string `json:"ID"`
-	State string `json:"State"`
-}
 
 func (h *Handler) listContainers(w http.ResponseWriter, r *http.Request) {
 	response, err := h.doGuest(r.Context(), r)
@@ -55,7 +51,7 @@ func (h *Handler) listContainers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	var summaries []guestContainerSummary
+	var summaries []container.Summary
 	if err := json.Unmarshal(body, &summaries); err != nil {
 		writeError(w, http.StatusBadGateway, "guest Docker returned malformed container list JSON")
 		return
@@ -69,12 +65,9 @@ func (h *Handler) listContainers(w http.ResponseWriter, r *http.Request) {
 	for _, summary := range summaries {
 		id := summary.ID
 		if id == "" {
-			id = summary.IDAlt
-		}
-		if id == "" {
 			continue
 		}
-		running := strings.EqualFold(summary.State, "running")
+		running := summary.State == container.StateRunning
 		ports := make(map[string][]native.PortBinding)
 		if nativeListErr == nil {
 			if item, ok := nativeContainers[normalizeContainerID(id)]; ok {
@@ -159,15 +152,11 @@ func (h *Handler) guestContainerRunning(r *http.Request, id string) (bool, int, 
 	if err != nil {
 		return false, http.StatusBadGateway, err
 	}
-	var result struct {
-		State struct {
-			Running bool `json:"Running"`
-		} `json:"State"`
-	}
+	var result container.InspectResponse
 	if err := json.Unmarshal(body, &result); err != nil {
 		return false, http.StatusBadGateway, fmt.Errorf("decode guest container state: %w", err)
 	}
-	return result.State.Running, http.StatusOK, nil
+	return result.State != nil && result.State.Running, http.StatusOK, nil
 }
 
 func normalizeContainerID(id string) string {

@@ -19,298 +19,78 @@
 package dockerapi
 
 import (
-	"bytes"
-	"encoding/json"
-	"fmt"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
+
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
 )
 
-type dockerPortBinding struct {
-	HostIP   string `json:"HostIp"`
-	HostPort string `json:"HostPort"`
-}
-
-type dockerCreateRequest struct {
-	Hostname     string                     `json:"Hostname"`
-	Domainname   string                     `json:"Domainname"`
-	User         string                     `json:"User"`
-	Image        string                     `json:"Image"`
-	ExposedPorts map[string]json.RawMessage `json:"ExposedPorts"`
-	Healthcheck  json.RawMessage            `json:"Healthcheck"`
-	Cmd          []string                   `json:"Cmd"`
-	Entrypoint   []string                   `json:"Entrypoint"`
-	Env          []string                   `json:"Env"`
-	Labels       map[string]string          `json:"Labels"`
-	WorkingDir   string                     `json:"WorkingDir"`
-	StopSignal   string                     `json:"StopSignal"`
-	StopTimeout  *int                       `json:"StopTimeout"`
-	ArgsEscaped  bool                       `json:"ArgsEscaped"`
-	OpenStdin    bool                       `json:"OpenStdin"`
-	AttachStdin  bool                       `json:"AttachStdin"`
-	AttachStdout bool                       `json:"AttachStdout"`
-	AttachStderr bool                       `json:"AttachStderr"`
-	Tty          bool                       `json:"Tty"`
-	StdinOnce    bool                       `json:"StdinOnce"`
+// createRequest is the POST /containers/create body: the Docker API
+// container.CreateRequest plus fields that older clients and Podman Desktop send.
+type createRequest struct {
+	container.Config
+	HostConfig       createHostConfig         `json:"HostConfig"`
+	NetworkingConfig network.NetworkingConfig `json:"NetworkingConfig"`
+	// Removed from container.Config in newer API versions; older clients still send it.
+	MacAddress string `json:"MacAddress"`
 	// Podman Desktop uses this extension option to request a separate start call after create.
-	Start            bool                       `json:"start"`
-	Volumes          map[string]json.RawMessage `json:"Volumes"`
-	MacAddress       string                     `json:"MacAddress"`
-	NetworkDisabled  bool                       `json:"NetworkDisabled"`
-	OnBuild          []string                   `json:"OnBuild"`
-	Shell            []string                   `json:"Shell"`
-	HostConfig       dockerHostConfig           `json:"HostConfig"`
-	NetworkingConfig dockerNetworkingConfig     `json:"NetworkingConfig"`
+	Start bool `json:"start"`
 }
 
-type dockerMount struct {
-	Type          string          `json:"Type"`
-	Source        string          `json:"Source"`
-	Target        string          `json:"Target"`
-	ReadOnly      bool            `json:"ReadOnly"`
-	Consistency   string          `json:"Consistency"`
-	BindOptions   json.RawMessage `json:"BindOptions"`
-	VolumeOptions json.RawMessage `json:"VolumeOptions"`
-	TmpfsOptions  json.RawMessage `json:"TmpfsOptions"`
+type createHostConfig struct {
+	container.HostConfig
+	NetworkAliases []string `json:"NetworkAliases"`
 }
 
-type dockerEndpointConfig struct {
-	Aliases    []string          `json:"Aliases"`
-	IPAMConfig json.RawMessage   `json:"IPAMConfig"`
-	Links      []string          `json:"Links"`
-	DriverOpts map[string]string `json:"DriverOpts"`
+// unsupportedField returns the JSON name of the first field of the struct value
+// that is set but not listed in supported (Go field names). Embedded structs are
+// walked so promoted fields such as HostConfig.Resources are checked too.
+func unsupportedField(value any, supported ...string) string {
+	return firstSetField(reflect.ValueOf(value), supported)
 }
 
-type dockerNetworkingConfig struct {
-	EndpointsConfig map[string]dockerEndpointConfig `json:"EndpointsConfig"`
-}
-
-type dockerLogConfig struct {
-	Type   string            `json:"Type"`
-	Config map[string]string `json:"Config"`
-}
-
-type dockerHostConfig struct {
-	Binds              []string                       `json:"Binds"`
-	Mounts             []dockerMount                  `json:"Mounts"`
-	PortBindings       map[string][]dockerPortBinding `json:"PortBindings"`
-	PublishAllPorts    bool                           `json:"PublishAllPorts"`
-	NetworkMode        string                         `json:"NetworkMode"`
-	NetworkAliases     []string                       `json:"NetworkAliases"`
-	DNS                []string                       `json:"Dns"`
-	DNSSearch          []string                       `json:"DnsSearch"`
-	DNSOptions         []string                       `json:"DnsOptions"`
-	Ulimits            []dockerUlimit                 `json:"Ulimits"`
-	Tmpfs              map[string]string              `json:"Tmpfs"`
-	LogConfig          dockerLogConfig                `json:"LogConfig"`
-	RestartPolicy      dockerRestartPolicy            `json:"RestartPolicy"`
-	Privileged         bool                           `json:"Privileged"`
-	CapAdd             []string                       `json:"CapAdd"`
-	CapDrop            []string                       `json:"CapDrop"`
-	Devices            []json.RawMessage              `json:"Devices"`
-	ExtraHosts         []string                       `json:"ExtraHosts"`
-	ReadonlyRootfs     bool                           `json:"ReadonlyRootfs"`
-	Memory             int64                          `json:"Memory"`
-	CPUS               float64                        `json:"NanoCPUs"`
-	ShmSize            int64                          `json:"ShmSize"`
-	AutoRemove         bool                           `json:"AutoRemove"`
-	DeviceRequests     []json.RawMessage              `json:"DeviceRequests"`
-	SecurityOpt        []string                       `json:"SecurityOpt"`
-	PidMode            string                         `json:"PidMode"`
-	IpcMode            string                         `json:"IpcMode"`
-	UTSMode            string                         `json:"UTSMode"`
-	UsernsMode         string                         `json:"UsernsMode"`
-	CgroupnsMode       string                         `json:"CgroupnsMode"`
-	Runtime            string                         `json:"Runtime"`
-	VolumeDriver       string                         `json:"VolumeDriver"`
-	MemorySwap         int64                          `json:"MemorySwap"`
-	MemoryReservation  int64                          `json:"MemoryReservation"`
-	CPUQuota           int64                          `json:"CpuQuota"`
-	CPUPeriod          int64                          `json:"CpuPeriod"`
-	CPUShares          int64                          `json:"CpuShares"`
-	CpusetCpus         string                         `json:"CpusetCpus"`
-	CpusetMems         string                         `json:"CpusetMems"`
-	CgroupParent       string                         `json:"CgroupParent"`
-	GroupAdd           []string                       `json:"GroupAdd"`
-	Links              []string                       `json:"Links"`
-	VolumesFrom        []string                       `json:"VolumesFrom"`
-	Sysctls            map[string]string              `json:"Sysctls"`
-	OomScoreAdj        int                            `json:"OomScoreAdj"`
-	PidsLimit          int64                          `json:"PidsLimit"`
-	CpuRealtimePeriod  int64                          `json:"CpuRealtimePeriod"`
-	CpuRealtimeRuntime int64                          `json:"CpuRealtimeRuntime"`
-	BlkioWeight        uint16                         `json:"BlkioWeight"`
-	MemorySwappiness   int64                          `json:"MemorySwappiness"`
-	Init               *bool                          `json:"Init"`
-}
-
-type dockerRestartPolicy struct {
-	Name              string `json:"Name"`
-	MaximumRetryCount int    `json:"MaximumRetryCount"`
-}
-
-type dockerUlimit struct {
-	Name string `json:"Name"`
-	Soft int64  `json:"Soft"`
-	Hard int64  `json:"Hard"`
-}
-
-func (value *dockerCreateRequest) UnmarshalJSON(data []byte) error {
-	type plain dockerCreateRequest
-	var decoded plain
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	if err := rejectUnknownJSONFields(data, reflect.TypeOf(plain{}), "container config"); err != nil {
-		return err
-	}
-	*value = dockerCreateRequest(decoded)
-	return nil
-}
-
-func (value *dockerHostConfig) UnmarshalJSON(data []byte) error {
-	type plain dockerHostConfig
-	var decoded plain
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	if err := rejectUnknownJSONFields(data, reflect.TypeOf(plain{}), "HostConfig"); err != nil {
-		return err
-	}
-	*value = dockerHostConfig(decoded)
-	return nil
-}
-
-func (value *dockerMount) UnmarshalJSON(data []byte) error {
-	type plain dockerMount
-	var decoded plain
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	if err := rejectUnknownJSONFields(data, reflect.TypeOf(plain{}), "Mount"); err != nil {
-		return err
-	}
-	*value = dockerMount(decoded)
-	return nil
-}
-
-func (value *dockerEndpointConfig) UnmarshalJSON(data []byte) error {
-	type plain dockerEndpointConfig
-	var decoded plain
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	if err := rejectUnknownJSONFields(data, reflect.TypeOf(plain{}), "network endpoint config"); err != nil {
-		return err
-	}
-	*value = dockerEndpointConfig(decoded)
-	return nil
-}
-
-func (value *dockerNetworkingConfig) UnmarshalJSON(data []byte) error {
-	type plain dockerNetworkingConfig
-	var decoded plain
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	if err := rejectUnknownJSONFields(data, reflect.TypeOf(plain{}), "NetworkingConfig"); err != nil {
-		return err
-	}
-	*value = dockerNetworkingConfig(decoded)
-	return nil
-}
-
-func (value *dockerLogConfig) UnmarshalJSON(data []byte) error {
-	type plain dockerLogConfig
-	var decoded plain
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	if err := rejectUnknownJSONFields(data, reflect.TypeOf(plain{}), "LogConfig"); err != nil {
-		return err
-	}
-	*value = dockerLogConfig(decoded)
-	return nil
-}
-
-func (value *dockerRestartPolicy) UnmarshalJSON(data []byte) error {
-	type plain dockerRestartPolicy
-	var decoded plain
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	if err := rejectUnknownJSONFields(data, reflect.TypeOf(plain{}), "RestartPolicy"); err != nil {
-		return err
-	}
-	*value = dockerRestartPolicy(decoded)
-	return nil
-}
-
-func (value *dockerUlimit) UnmarshalJSON(data []byte) error {
-	type plain dockerUlimit
-	var decoded plain
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	if err := rejectUnknownJSONFields(data, reflect.TypeOf(plain{}), "Ulimit"); err != nil {
-		return err
-	}
-	*value = dockerUlimit(decoded)
-	return nil
-}
-
-func rejectUnknownJSONFields(data []byte, target reflect.Type, label string) error {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return err
-	}
-	known := make(map[string]struct{}, target.NumField())
-	for index := 0; index < target.NumField(); index++ {
-		field := target.Field(index)
-		if field.PkgPath != "" {
+func firstSetField(value reflect.Value, supported []string) string {
+	valueType := value.Type()
+	for index := range valueType.NumField() {
+		field := valueType.Field(index)
+		if !field.IsExported() {
 			continue
 		}
-		name := strings.Split(field.Tag.Get("json"), ",")[0]
-		if name == "" {
-			name = field.Name
+		if field.Anonymous && field.Type.Kind() == reflect.Struct {
+			if name := firstSetField(value.Field(index), supported); name != "" {
+				return name
+			}
+			continue
 		}
-		if name != "-" {
-			known[strings.ToLower(name)] = struct{}{}
+		if slices.Contains(supported, field.Name) || isEmpty(value.Field(index)) {
+			continue
 		}
-	}
-	unknown := make([]string, 0)
-	for name, raw := range fields {
-		if _, ok := known[strings.ToLower(name)]; !ok && !isEmptyJSONValue(raw) {
-			unknown = append(unknown, name)
+		if name := strings.Split(field.Tag.Get("json"), ",")[0]; name != "" {
+			return name
 		}
+		return field.Name
 	}
-	sort.Strings(unknown)
-	if len(unknown) > 0 {
-		return fmt.Errorf("%s field %q is not supported by WSLC v1", label, unknown[0])
-	}
-	return nil
+	return ""
 }
 
-func isEmptyJSONValue(value json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(value)
-	if bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("false")) || bytes.Equal(trimmed, []byte("0")) || bytes.Equal(trimmed, []byte("\"\"")) || bytes.Equal(trimmed, []byte("[]")) || bytes.Equal(trimmed, []byte("{}")) {
+// isEmpty treats zero values, empty maps and slices, nil pointers and pointers
+// to zero values as unset, matching clients that send zero-valued defaults such
+// as "OomKillDisable": false or "PidsLimit": 0.
+func isEmpty(value reflect.Value) bool {
+	switch value.Kind() {
+	case reflect.Map, reflect.Slice:
+		return value.Len() == 0
+	case reflect.Pointer, reflect.Interface:
+		return value.IsNil() || isEmpty(value.Elem())
+	case reflect.Struct:
+		for index := range value.NumField() {
+			if !isEmpty(value.Field(index)) {
+				return false
+			}
+		}
 		return true
 	}
-	if len(trimmed) == 0 {
-		return true
-	}
-	if trimmed[0] == '{' {
-		var values map[string]json.RawMessage
-		return json.Unmarshal(trimmed, &values) == nil && len(values) == 0
-	}
-	if trimmed[0] == '[' {
-		var values []json.RawMessage
-		return json.Unmarshal(trimmed, &values) == nil && len(values) == 0
-	}
-	if trimmed[0] == '"' {
-		var text string
-		return json.Unmarshal(trimmed, &text) == nil && text == ""
-	}
-	return false
+	return value.IsZero()
 }

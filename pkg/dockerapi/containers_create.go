@@ -19,20 +19,24 @@
 package dockerapi
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
+	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/network"
 
 	"wslc-bridge/pkg/native"
 )
 
 func (h *Handler) createContainer(w http.ResponseWriter, r *http.Request) {
-	var request dockerCreateRequest
+	var request createRequest
 	if err := decodeRequest(r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -71,13 +75,13 @@ func (h *Handler) createContainer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, commandStatus(err), "wslc container create failed: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"Id": id, "Warnings": []string{}})
+	writeJSON(w, http.StatusCreated, container.CreateResponse{ID: id, Warnings: []string{}})
 }
 
 // buildContainerSpec validates the Docker request against the feature set
 // WSLC supports and translates it into a native.ContainerSpec. Docker
 // semantics live here; wslc.exe argument construction lives in pkg/native.
-func buildContainerSpec(request dockerCreateRequest, name string) (native.ContainerSpec, error) {
+func buildContainerSpec(request createRequest, name string) (native.ContainerSpec, error) {
 	image := strings.TrimSpace(request.Image)
 	if image == "" {
 		return native.ContainerSpec{}, errors.New("Image is required")
@@ -85,13 +89,7 @@ func buildContainerSpec(request dockerCreateRequest, name string) (native.Contai
 	if name != "" && !validNamePattern.MatchString(name) {
 		return native.ContainerSpec{}, errors.New("container name contains unsupported characters")
 	}
-	if hasUnsupportedHostConfig(request.HostConfig) {
-		return native.ContainerSpec{}, errors.New("requested host configuration is not supported by WSLC v1")
-	}
-	if request.NetworkDisabled || request.MacAddress != "" || len(request.OnBuild) > 0 || len(request.Shell) > 0 || request.AttachStdin || request.AttachStdout || request.AttachStderr || request.StdinOnce || request.ArgsEscaped || request.StopTimeout != nil {
-		return native.ContainerSpec{}, errors.New("requested container configuration is not supported by WSLC v1")
-	}
-	if len(request.Healthcheck) > 0 && string(request.Healthcheck) != "null" {
+	if request.Healthcheck != nil {
 		return native.ContainerSpec{}, errors.New("container health checks are not supported by WSLC 2.9.3")
 	}
 	if len(request.Volumes) > 0 {
@@ -100,13 +98,24 @@ func buildContainerSpec(request dockerCreateRequest, name string) (native.Contai
 	if len(request.Entrypoint) > 1 {
 		return native.ContainerSpec{}, errors.New("WSLC supports only a single entrypoint value")
 	}
-	if request.HostConfig.Memory < 0 || request.HostConfig.CPUS < 0 || request.HostConfig.ShmSize < 0 {
+	// An explicit StopTimeout or Init is meaningful even when zero or false.
+	if request.MacAddress != "" || request.StopTimeout != nil || request.HostConfig.Init != nil {
+		return native.ContainerSpec{}, errors.New("requested container configuration is not supported by WSLC v1")
+	}
+	if field := unsupportedField(request.Config, "Hostname", "Domainname", "User", "Image", "ExposedPorts", "Tty", "OpenStdin", "Env", "Cmd", "WorkingDir", "Entrypoint", "Labels", "StopSignal"); field != "" {
+		return native.ContainerSpec{}, fmt.Errorf("container config field %q is not supported by WSLC v1", field)
+	}
+	hostConfig := request.HostConfig.HostConfig
+	if field := unsupportedField(hostConfig, "Binds", "Mounts", "PortBindings", "PublishAllPorts", "NetworkMode", "DNS", "DNSOptions", "DNSSearch", "Tmpfs", "ShmSize", "Memory", "NanoCPUs", "Ulimits"); field != "" {
+		return native.ContainerSpec{}, fmt.Errorf("HostConfig field %q is not supported by WSLC v1", field)
+	}
+	if hostConfig.Memory < 0 || hostConfig.NanoCPUs < 0 || hostConfig.ShmSize < 0 {
 		return native.ContainerSpec{}, errors.New("memory, NanoCPUs, and ShmSize must not be negative")
 	}
-	if err := validateExposedPorts(request.ExposedPorts, request.HostConfig.PortBindings, request.HostConfig.PublishAllPorts); err != nil {
+	if err := validateExposedPorts(request.ExposedPorts, hostConfig.PortBindings, hostConfig.PublishAllPorts); err != nil {
 		return native.ContainerSpec{}, err
 	}
-	networkMode := strings.TrimSpace(request.HostConfig.NetworkMode)
+	networkMode := strings.TrimSpace(string(hostConfig.NetworkMode))
 	if networkMode == "host" || strings.HasPrefix(networkMode, "container:") || networkMode == "none" {
 		return native.ContainerSpec{}, fmt.Errorf("network mode %q is not supported", networkMode)
 	}
@@ -124,16 +133,18 @@ func buildContainerSpec(request dockerCreateRequest, name string) (native.Contai
 		Env:             append([]string(nil), request.Env...),
 		Labels:          request.Labels,
 		NetworkAliases:  append([]string(nil), request.HostConfig.NetworkAliases...),
-		DNS:             append([]string(nil), request.HostConfig.DNS...),
-		DNSSearch:       append([]string(nil), request.HostConfig.DNSSearch...),
-		DNSOptions:      append([]string(nil), request.HostConfig.DNSOptions...),
-		Memory:          request.HostConfig.Memory,
-		CPUS:            request.HostConfig.CPUS / 1e9,
-		ShmSize:         request.HostConfig.ShmSize,
+		DNSSearch:       append([]string(nil), hostConfig.DNSSearch...),
+		DNSOptions:      append([]string(nil), hostConfig.DNSOptions...),
+		Memory:          hostConfig.Memory,
+		CPUS:            float64(hostConfig.NanoCPUs) / 1e9,
+		ShmSize:         hostConfig.ShmSize,
 		Interactive:     request.OpenStdin,
 		TTY:             request.Tty,
-		PublishAllPorts: request.HostConfig.PublishAllPorts,
+		PublishAllPorts: hostConfig.PublishAllPorts,
 		Cmd:             append([]string(nil), request.Cmd...),
+	}
+	for _, address := range hostConfig.DNS {
+		spec.DNS = append(spec.DNS, address.String())
 	}
 	if len(request.Entrypoint) == 1 {
 		spec.Entrypoint = request.Entrypoint[0]
@@ -143,8 +154,8 @@ func buildContainerSpec(request dockerCreateRequest, name string) (native.Contai
 			return native.ContainerSpec{}, fmt.Errorf("environment entry %q must include an explicit value", value)
 		}
 	}
-	for _, value := range request.HostConfig.Ulimits {
-		if value.Name == "" {
+	for _, value := range hostConfig.Ulimits {
+		if value == nil || value.Name == "" {
 			return native.ContainerSpec{}, errors.New("ulimit Name is required")
 		}
 		spec.Ulimits = append(spec.Ulimits, native.Ulimit{Name: value.Name, Soft: value.Soft, Hard: value.Hard})
@@ -156,33 +167,33 @@ func buildContainerSpec(request dockerCreateRequest, name string) (native.Contai
 		return native.ContainerSpec{}, errors.New("multiple network attachments are not supported")
 	}
 	endpointNetworks := make([]string, 0, len(request.NetworkingConfig.EndpointsConfig))
-	for network := range request.NetworkingConfig.EndpointsConfig {
-		endpointNetworks = append(endpointNetworks, network)
+	for networkName := range request.NetworkingConfig.EndpointsConfig {
+		endpointNetworks = append(endpointNetworks, networkName)
 	}
 	sort.Strings(endpointNetworks)
-	for _, network := range endpointNetworks {
-		endpoint := request.NetworkingConfig.EndpointsConfig[network]
-		if len(endpoint.Links) > 0 || len(endpoint.DriverOpts) > 0 {
-			return native.ContainerSpec{}, errors.New("network endpoint links and driver options are not supported")
+	for _, networkName := range endpointNetworks {
+		endpoint := request.NetworkingConfig.EndpointsConfig[networkName]
+		if endpoint == nil {
+			endpoint = &network.EndpointSettings{}
 		}
-		if len(endpoint.IPAMConfig) > 0 && string(endpoint.IPAMConfig) != "null" && string(endpoint.IPAMConfig) != "{}" {
-			return native.ContainerSpec{}, errors.New("per-network IPAM settings are not supported")
+		if field := unsupportedField(*endpoint, "Aliases"); field != "" {
+			return native.ContainerSpec{}, fmt.Errorf("network endpoint field %q is not supported", field)
 		}
-		if networkMode != "" && networkMode != "bridge" && networkMode != network {
+		if networkMode != "" && networkMode != "bridge" && networkMode != networkName {
 			return native.ContainerSpec{}, errors.New("multiple network attachments are not supported")
 		}
-		if network != "bridge" && network != networkMode {
-			spec.Network = network
+		if networkName != "bridge" && networkName != networkMode {
+			spec.Network = networkName
 		}
 		spec.NetworkAliases = append(spec.NetworkAliases, endpoint.Aliases...)
 	}
-	portKeys := make([]string, 0, len(request.HostConfig.PortBindings))
-	for key := range request.HostConfig.PortBindings {
+	portKeys := make([]network.Port, 0, len(hostConfig.PortBindings))
+	for key := range hostConfig.PortBindings {
 		portKeys = append(portKeys, key)
 	}
-	sort.Strings(portKeys)
+	slices.SortFunc(portKeys, func(a, b network.Port) int { return strings.Compare(a.String(), b.String()) })
 	for _, key := range portKeys {
-		for _, binding := range request.HostConfig.PortBindings[key] {
+		for _, binding := range hostConfig.PortBindings[key] {
 			publish, err := dockerPublishSpec(key, binding)
 			if err != nil {
 				return native.ContainerSpec{}, err
@@ -190,36 +201,36 @@ func buildContainerSpec(request dockerCreateRequest, name string) (native.Contai
 			spec.Publish = append(spec.Publish, publish)
 		}
 	}
-	for _, bind := range request.HostConfig.Binds {
+	for _, bind := range hostConfig.Binds {
 		mapped, err := mapBind(bind)
 		if err != nil {
 			return native.ContainerSpec{}, err
 		}
 		spec.Volumes = append(spec.Volumes, mapped)
 	}
-	for _, mount := range request.HostConfig.Mounts {
-		if mount.Type != "bind" && mount.Type != "volume" {
-			return native.ContainerSpec{}, fmt.Errorf("mount type %q is not supported", mount.Type)
+	for _, m := range hostConfig.Mounts {
+		if m.Type != mount.TypeBind && m.Type != mount.TypeVolume {
+			return native.ContainerSpec{}, fmt.Errorf("mount type %q is not supported", m.Type)
 		}
-		if mount.Source == "" || mount.Target == "" || !strings.HasPrefix(mount.Target, "/") {
+		if m.Source == "" || m.Target == "" || !strings.HasPrefix(m.Target, "/") {
 			return native.ContainerSpec{}, errors.New("mount Source and Target are required")
 		}
-		if mount.Consistency != "" || hasMountOptions(mount.BindOptions) || hasMountOptions(mount.VolumeOptions) || hasMountOptions(mount.TmpfsOptions) {
+		if unsupportedField(m, "Type", "Source", "Target", "ReadOnly") != "" {
 			return native.ContainerSpec{}, errors.New("mount propagation, consistency, volume, and tmpfs options are not supported")
 		}
 		mode := "rw"
-		if mount.ReadOnly {
+		if m.ReadOnly {
 			mode = "ro"
 		}
-		spec.Volumes = append(spec.Volumes, mount.Source+":"+mount.Target+":"+mode)
+		spec.Volumes = append(spec.Volumes, m.Source+":"+m.Target+":"+mode)
 	}
-	tmpfsTargets := make([]string, 0, len(request.HostConfig.Tmpfs))
-	for target := range request.HostConfig.Tmpfs {
+	tmpfsTargets := make([]string, 0, len(hostConfig.Tmpfs))
+	for target := range hostConfig.Tmpfs {
 		tmpfsTargets = append(tmpfsTargets, target)
 	}
 	sort.Strings(tmpfsTargets)
 	for _, target := range tmpfsTargets {
-		options := request.HostConfig.Tmpfs[target]
+		options := hostConfig.Tmpfs[target]
 		value := target
 		if options != "" {
 			value += ":" + options
@@ -229,37 +240,15 @@ func buildContainerSpec(request dockerCreateRequest, name string) (native.Contai
 	return spec, nil
 }
 
-func hasUnsupportedHostConfig(config dockerHostConfig) bool {
-	return config.Privileged || config.RestartPolicy.Name != "" || config.RestartPolicy.MaximumRetryCount != 0 ||
-		len(config.CapAdd) > 0 || len(config.CapDrop) > 0 || len(config.Devices) > 0 || len(config.DeviceRequests) > 0 ||
-		len(config.ExtraHosts) > 0 || config.ReadonlyRootfs || config.AutoRemove || len(config.SecurityOpt) > 0 || config.LogConfig.Type != "" || len(config.LogConfig.Config) > 0 ||
-		config.PidMode != "" || config.IpcMode != "" || config.UTSMode != "" || config.UsernsMode != "" || config.CgroupnsMode != "" ||
-		config.Runtime != "" || config.VolumeDriver != "" || config.MemorySwap != 0 || config.MemoryReservation != 0 ||
-		config.CPUQuota != 0 || config.CPUPeriod != 0 || config.CPUShares != 0 || config.CpusetCpus != "" || config.CpusetMems != "" ||
-		config.CgroupParent != "" || len(config.GroupAdd) > 0 || len(config.Links) > 0 || len(config.VolumesFrom) > 0 || len(config.Sysctls) > 0 ||
-		config.OomScoreAdj != 0 || config.PidsLimit != 0 || config.CpuRealtimePeriod != 0 || config.CpuRealtimeRuntime != 0 ||
-		config.BlkioWeight != 0 || config.MemorySwappiness != 0 || config.Init != nil
-}
-
-func hasMountOptions(value json.RawMessage) bool {
-	trimmed := strings.TrimSpace(string(value))
-	return trimmed != "" && trimmed != "null" && trimmed != "{}"
-}
-
-func dockerPublishSpec(key string, binding dockerPortBinding) (string, error) {
-	port, protocol, ok := parsePublishPortKey(key)
-	if !ok {
-		return "", fmt.Errorf("published container port %q is invalid", key)
+func dockerPublishSpec(port network.Port, binding network.PortBinding) (string, error) {
+	if !port.IsValid() || (port.Proto() != network.TCP && port.Proto() != network.UDP) {
+		return "", fmt.Errorf("published container port %q is invalid", port.String())
 	}
-	hostIP := strings.TrimSpace(binding.HostIP)
-	if hostIP == "" {
-		hostIP = "0.0.0.0"
+	hostIP := binding.HostIP.Unmap()
+	if !hostIP.IsValid() {
+		hostIP = netip.IPv4Unspecified()
 	}
-	parsedIP := net.ParseIP(hostIP)
-	if parsedIP == nil {
-		return "", fmt.Errorf("published host IP %q is invalid", hostIP)
-	}
-	if parsedIP.To4() == nil {
+	if !hostIP.Is4() {
 		return "", fmt.Errorf("IPv6 published host IP %q is not supported by WSLC v1", hostIP)
 	}
 	hostPort := strings.TrimSpace(binding.HostPort)
@@ -272,24 +261,15 @@ func dockerPublishSpec(key string, binding dockerPortBinding) (string, error) {
 			return "", fmt.Errorf("published host port %q must be between 1 and 65535 or empty for dynamic allocation", hostPort)
 		}
 	}
-	return fmt.Sprintf("%s:%s:%d/%s", hostIP, hostPort, port, protocol), nil
+	return fmt.Sprintf("%s:%s:%d/%s", hostIP, hostPort, port.Num(), port.Proto()), nil
 }
 
-func parsePublishPortKey(value string) (int, string, bool) {
-	parts := strings.SplitN(value, "/", 2)
-	if len(parts) != 2 || (parts[1] != "tcp" && parts[1] != "udp") {
-		return 0, "", false
-	}
-	port, err := strconv.Atoi(parts[0])
-	return port, parts[1], err == nil && port > 0 && port <= 65535
-}
-
-func validateExposedPorts(exposed map[string]json.RawMessage, bindings map[string][]dockerPortBinding, publishAll bool) error {
+func validateExposedPorts(exposed network.PortSet, bindings network.PortMap, publishAll bool) error {
 	for port := range exposed {
 		if _, published := bindings[port]; published || publishAll {
 			continue
 		}
-		return fmt.Errorf("exposed port %q has no WSLC CLI mapping; publish it explicitly or use PublishAllPorts", port)
+		return fmt.Errorf("exposed port %q has no WSLC CLI mapping; publish it explicitly or use PublishAllPorts", port.String())
 	}
 	return nil
 }

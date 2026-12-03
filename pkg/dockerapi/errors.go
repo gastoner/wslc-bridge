@@ -24,6 +24,8 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/moby/moby/api/types/common"
+
 	"wslc-bridge/pkg/native"
 )
 
@@ -32,7 +34,7 @@ var errUnsupportedAPIVersion = errors.New("Docker API versions older than 1.24 a
 func writeError(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"message": message})
+	_ = json.NewEncoder(w).Encode(common.ErrorResponse{Message: message})
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

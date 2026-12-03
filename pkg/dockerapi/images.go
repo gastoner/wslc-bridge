@@ -25,14 +25,9 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-)
 
-type registryAuth struct {
-	Username      string `json:"username"`
-	Password      string `json:"password"`
-	Auth          string `json:"auth"`
-	IdentityToken string `json:"identitytoken"`
-}
+	"github.com/moby/moby/api/types/registry"
+)
 
 func (h *Handler) pullImage(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
@@ -96,9 +91,9 @@ func hasRegistryCredentials(value string) bool {
 	if err != nil {
 		return true
 	}
-	var auth registryAuth
+	var auth registry.AuthConfig
 	if err := json.Unmarshal(decoded, &auth); err != nil {
 		return true
 	}
-	return auth.Username != "" || auth.Password != "" || auth.Auth != "" || auth.IdentityToken != ""
+	return auth.Username != "" || auth.Password != "" || auth.Auth != "" || auth.IdentityToken != "" || auth.RegistryToken != ""
 }

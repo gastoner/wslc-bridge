@@ -19,32 +19,16 @@
 package dockerapi
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
+
+	dockernetwork "github.com/moby/moby/api/types/network"
 
 	"wslc-bridge/pkg/native"
 )
 
-type networkCreateRequest struct {
-	Name           string            `json:"Name"`
-	CheckDuplicate bool              `json:"CheckDuplicate"`
-	Driver         string            `json:"Driver"`
-	Internal       bool              `json:"Internal"`
-	Attachable     bool              `json:"Attachable"`
-	Ingress        bool              `json:"Ingress"`
-	EnableIPv6     bool              `json:"EnableIPv6"`
-	Options        map[string]string `json:"Options"`
-	Labels         map[string]string `json:"Labels"`
-	IPAM           struct {
-		Driver  string            `json:"Driver"`
-		Config  []json.RawMessage `json:"Config"`
-		Options map[string]string `json:"Options"`
-	} `json:"IPAM"`
-}
-
 func (h *Handler) createNetwork(w http.ResponseWriter, r *http.Request) {
-	var request networkCreateRequest
+	var request dockernetwork.CreateRequest
 	if err := decodeRequest(r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -53,7 +37,10 @@ func (h *Handler) createNetwork(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a valid network Name is required")
 		return
 	}
-	if request.Internal || request.Attachable || request.Ingress || request.EnableIPv6 || request.IPAM.Driver != "" || len(request.IPAM.Config) > 0 || len(request.IPAM.Options) > 0 {
+	if request.Internal || request.Attachable || request.Ingress || request.ConfigOnly || request.ConfigFrom != nil ||
+		(request.Scope != "" && request.Scope != "local") ||
+		(request.EnableIPv6 != nil && *request.EnableIPv6) || (request.EnableIPv4 != nil && !*request.EnableIPv4) ||
+		(request.IPAM != nil && (request.IPAM.Driver != "" || len(request.IPAM.Config) > 0 || len(request.IPAM.Options) > 0)) {
 		writeError(w, http.StatusNotImplemented, "requested network IPAM or mode options are not supported by WSLC 2.9.3")
 		return
 	}
@@ -68,7 +55,7 @@ func (h *Handler) createNetwork(w http.ResponseWriter, r *http.Request) {
 		writeError(w, commandStatus(err), "wslc network create failed: "+err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]string{"Id": id, "Warning": ""})
+	writeJSON(w, http.StatusCreated, dockernetwork.CreateResponse{ID: id, Warning: ""})
 }
 
 func (h *Handler) removeNetwork(w http.ResponseWriter, r *http.Request, path string) {

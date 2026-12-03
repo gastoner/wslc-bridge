@@ -1,0 +1,88 @@
+/**********************************************************************
+ * Copyright (C) 2026 Red Hat, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ **********************************************************************/
+
+package dockerapi
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func guestResponse(status int, body string) *http.Response {
+	return &http.Response{
+		StatusCode: status,
+		Header:     http.Header{"Content-Type": {"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+}
+
+func TestServeHTTPRoutesEverySupportedRoute(t *testing.T) {
+	t.Parallel()
+	guestClient := fakeGuestClient(func(request *http.Request) (*http.Response, error) {
+		switch {
+		case request.Method == http.MethodGet && request.URL.Path == "/containers/json":
+			return guestResponse(http.StatusOK, `[{"Id":"container-id","State":"running"}]`), nil
+		case request.Method == http.MethodGet && strings.HasPrefix(request.URL.Path, "/images/"):
+			return guestResponse(http.StatusOK, `{"Id":"sha256:abc"}`), nil
+		case request.Method == http.MethodGet && strings.HasPrefix(request.URL.Path, "/containers/"):
+			return guestResponse(http.StatusOK, `{"Id":"container-id","State":{"Running":true},"NetworkSettings":{"Ports":{}}}`), nil
+		default:
+			return guestResponse(http.StatusOK, `{"proxied":true}`), nil
+		}
+	})
+	handler := NewHandler(guestClient)
+
+	tests := []struct {
+		name       string
+		method     string
+		target     string
+		body       string
+		wantStatus int
+	}{
+		{name: "ping", method: http.MethodGet, target: "/_ping", wantStatus: http.StatusOK},
+		{name: "version", method: http.MethodGet, target: "/version", wantStatus: http.StatusOK},
+		{name: "info", method: http.MethodGet, target: "/info", wantStatus: http.StatusOK},
+		{name: "image list", method: http.MethodGet, target: "/images/json", wantStatus: http.StatusOK},
+		{name: "network list", method: http.MethodGet, target: "/networks", wantStatus: http.StatusOK},
+		{name: "volume list", method: http.MethodGet, target: "/volumes", wantStatus: http.StatusOK},
+		{name: "image inspect", method: http.MethodGet, target: "/images/alpine:3.20/json", wantStatus: http.StatusOK},
+		{name: "network inspect", method: http.MethodGet, target: "/networks/bridge", wantStatus: http.StatusOK},
+		{name: "volume inspect", method: http.MethodGet, target: "/volumes/data", wantStatus: http.StatusOK},
+		{name: "container logs", method: http.MethodGet, target: "/containers/container-id/logs", wantStatus: http.StatusOK},
+		{name: "container list", method: http.MethodGet, target: "/containers/json", wantStatus: http.StatusOK},
+		{name: "container inspect", method: http.MethodGet, target: "/containers/container-id/json", wantStatus: http.StatusOK},
+		{name: "unsupported route", method: http.MethodPost, target: "/containers/container-id/restart", wantStatus: http.StatusNotImplemented},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var body io.Reader
+			if test.body != "" {
+				body = strings.NewReader(test.body)
+			}
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest(test.method, test.target, body))
+			if response.Code != test.wantStatus {
+				t.Fatalf("%s %s returned %d, want %d: %s",
+					test.method, test.target, response.Code, test.wantStatus, response.Body.String())
+			}
+		})
+	}
+}

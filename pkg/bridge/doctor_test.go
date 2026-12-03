@@ -20,6 +20,8 @@ package bridge
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -27,11 +29,20 @@ import (
 func TestDoctorReportsHealthyRuntime(t *testing.T) {
 	t.Parallel()
 
-	result := fakeDependencies(t, healthyRunner()).doctor(context.Background())
+	var requested string
+	guestClient := fakeGuestClient(func(request *http.Request) (*http.Response, error) {
+		requested = request.Method + " " + request.URL.String()
+		return guestResponse(http.StatusOK, `{"Version":"27.0.0","ApiVersion":"1.47"}`)(request)
+	})
+	result := fakeDependencies(t, healthyRunner(), guestClient).doctor(context.Background())
 	if result.Error != "" || result.ExitCode != 0 {
 		t.Fatalf("doctor() = %#v, want a healthy result", result)
 	}
-	if result.WSLCVersion != "1.2.3" || result.WSLVersion != "2.9.3" {
+	if requested != "GET http://docker/version" {
+		t.Fatalf("guest request = %q, want GET http://docker/version", requested)
+	}
+	if result.WSLCVersion != "1.2.3" || result.WSLVersion != "2.9.3" ||
+		result.GuestVersion != "27.0.0" || result.GuestAPIVersion != "1.47" {
 		t.Fatalf("doctor() versions = %#v", result)
 	}
 }
@@ -42,15 +53,36 @@ func TestDoctorReportsFailures(t *testing.T) {
 	tests := []struct {
 		name        string
 		goos        string
+		guestClient fakeGuestClient
 		wantCode    int
 		wantMessage string
 	}{
 		{name: "runtime unavailable", goos: "linux", wantCode: 4, wantMessage: "only runs on Windows"},
+		{
+			name: "guest API unreachable",
+			guestClient: func(*http.Request) (*http.Response, error) {
+				return nil, errors.New("dial failed")
+			},
+			wantCode:    6,
+			wantMessage: `unavailable: Get "http://docker/version": dial failed`,
+		},
+		{
+			name:        "guest API error status",
+			guestClient: guestResponse(http.StatusInternalServerError, ""),
+			wantCode:    6,
+			wantMessage: "guest Docker API returned Internal Server Error",
+		},
+		{
+			name:        "guest API invalid JSON",
+			guestClient: guestResponse(http.StatusOK, "not-json"),
+			wantCode:    6,
+			wantMessage: "could not decode guest Docker version response",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			deps := fakeDependencies(t, healthyRunner())
+			deps := fakeDependencies(t, healthyRunner(), test.guestClient)
 			if test.goos != "" {
 				deps.goos = test.goos
 			}

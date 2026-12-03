@@ -140,7 +140,7 @@ func TestDetectRuntime(t *testing.T) {
 			if test.runner != nil {
 				test.runner(runner)
 			}
-			deps := fakeDependencies(t, runner)
+			deps := fakeDependencies(t, runner, nil)
 			if test.goos != "" {
 				deps.goos = test.goos
 			}
@@ -162,7 +162,7 @@ func TestDetectRuntime(t *testing.T) {
 func TestDetectRuntimeReturnsDetectedRuntime(t *testing.T) {
 	t.Parallel()
 
-	deps := fakeDependencies(t, healthyRunner())
+	deps := fakeDependencies(t, healthyRunner(), nil)
 	info, err := deps.detectRuntime(context.Background())
 	if err != nil {
 		t.Fatalf("detectRuntime() = %v, want nil", err)

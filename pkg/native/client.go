@@ -35,7 +35,9 @@ import (
 // Timeouts for WSLC commands; native owns them because it knows the commands.
 const (
 	listTimeout      = 15 * time.Second
+	networkTimeout   = 15 * time.Second
 	containerTimeout = 2 * time.Minute
+	pullTimeout      = 30 * time.Minute
 )
 
 // Client runs typed operations against the native WSLC CLI. It owns WSLC
@@ -46,6 +48,9 @@ type Client interface {
 	StartContainer(ctx context.Context, id string) error
 	StopContainer(ctx context.Context, spec StopSpec) error
 	RemoveContainer(ctx context.Context, spec RemoveSpec) error
+	PullImage(ctx context.Context, reference string) error
+	CreateNetwork(ctx context.Context, spec NetworkSpec) (string, error)
+	RemoveNetwork(ctx context.Context, name string, force bool) error
 }
 
 type client struct {
@@ -86,6 +91,11 @@ func (c *client) ListContainers(ctx context.Context) ([]ContainerListItem, error
 	return DecodeContainerList([]byte(wslutil.DecodeWindowsOutput(result.Stdout)))
 }
 
+func (c *client) PullImage(ctx context.Context, reference string) error {
+	_, err := c.runWithTimeout(ctx, pullTimeout, "image", "pull", reference)
+	return classifyCommandError(err)
+}
+
 func (c *client) StartContainer(ctx context.Context, id string) error {
 	_, err := c.runWithTimeout(ctx, containerTimeout, "container", "start", id)
 	if err == nil {
@@ -122,6 +132,52 @@ func (c *client) RemoveContainer(ctx context.Context, spec RemoveSpec) error {
 		arguments = append(arguments, "--force")
 	}
 	arguments = append(arguments, spec.ID)
+	_, err := c.runWithTimeout(ctx, containerTimeout, arguments...)
+	return classifyCommandError(err)
+}
+func (c *client) CreateNetwork(ctx context.Context, spec NetworkSpec) (string, error) {
+	// Create and the follow-up inspect share one overall deadline.
+	ctx, cancel := context.WithTimeout(ctx, containerTimeout)
+	defer cancel()
+	arguments := []string{"network", "create"}
+	if spec.Driver != "" {
+		arguments = append(arguments, "--driver", spec.Driver)
+	}
+	arguments = appendOptionPairs(arguments, "--opt", spec.Options)
+	arguments = appendOptionPairs(arguments, "--label", spec.Labels)
+	arguments = append(arguments, spec.Name)
+	if _, err := c.runWithTimeout(ctx, containerTimeout, arguments...); err != nil {
+		return "", classifyCommandError(err)
+	}
+	result, err := c.runWithTimeout(ctx, networkTimeout, "network", "inspect", spec.Name)
+	if err != nil {
+		return "", classifyCommandError(err)
+	}
+	var entries []struct {
+		ID    string `json:"Id"`
+		IDAlt string `json:"ID"`
+	}
+	if err := json.Unmarshal([]byte(wslutil.DecodeWindowsOutput(result.Stdout)), &entries); err != nil {
+		return "", fmt.Errorf("decode wslc network inspect: %w", err)
+	}
+	if len(entries) == 0 {
+		return "", errors.New("wslc network inspect returned no network ID")
+	}
+	if entries[0].ID == "" {
+		entries[0].ID = entries[0].IDAlt
+	}
+	if entries[0].ID == "" {
+		return "", errors.New("wslc network inspect returned no network ID")
+	}
+	return entries[0].ID, nil
+}
+
+func (c *client) RemoveNetwork(ctx context.Context, name string, force bool) error {
+	arguments := []string{"network", "remove"}
+	if force {
+		arguments = append(arguments, "--force")
+	}
+	arguments = append(arguments, name)
 	_, err := c.runWithTimeout(ctx, containerTimeout, arguments...)
 	return classifyCommandError(err)
 }

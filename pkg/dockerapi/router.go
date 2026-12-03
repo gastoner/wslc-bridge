@@ -66,6 +66,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.containerStop(w, r, path)
 	case r.Method == http.MethodDelete && containerItemRoute(path):
 		h.containerRemove(w, r, path)
+	case r.Method == http.MethodPost && path == "/networks/create":
+		h.createNetwork(w, r)
+	case r.Method == http.MethodDelete && networkItemRoute(path):
+		h.removeNetwork(w, r, path)
+	case r.Method == http.MethodPost && path == "/images/create":
+		h.pullImage(w, r)
 	case r.Method == http.MethodGet && isStreamReadRoute(path):
 		h.proxy(w, r)
 	default:
@@ -113,6 +119,14 @@ func imageInspectRoute(path string) bool {
 
 func networkInspectRoute(path string) bool {
 	return strings.HasPrefix(path, "/networks/") && len(strings.TrimPrefix(path, "/networks/")) > 0
+}
+
+func networkItemRoute(path string) bool {
+	if !strings.HasPrefix(path, "/networks/") || path == "/networks/create" {
+		return false
+	}
+	resource := strings.TrimPrefix(path, "/networks/")
+	return resource != "" && !strings.Contains(resource, "/")
 }
 
 func containerRoute(path, suffix string) bool {

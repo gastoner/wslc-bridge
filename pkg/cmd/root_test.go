@@ -64,7 +64,7 @@ func TestRootCmd_Initialization(t *testing.T) {
 	if rootCmd.Short == "" {
 		t.Error("expected Short description to be set")
 	}
-	for _, name := range []string{"version"} {
+	for _, name := range []string{"doctor", "version"} {
 		if found, _, err := rootCmd.Find([]string{name}); err != nil || found.Name() != name {
 			t.Errorf("Find(%q) = %v, %v", name, found, err)
 		}
@@ -75,7 +75,7 @@ func TestExecute_UnknownCommand(t *testing.T) {
 	t.Parallel()
 
 	_, err := executeRoot(t, "bogus")
-	assertExitCode(t, err, 2, `unknown command "bogus" (expected version)`)
+	assertExitCode(t, err, 2, `unknown command "bogus" (expected doctor or version)`)
 }
 
 func TestExecute_RejectsSingleDashLongFlags(t *testing.T) {
@@ -91,6 +91,7 @@ func TestExecute_UnknownFlagsExitWithCodeTwo(t *testing.T) {
 	for _, args := range [][]string{
 		{"--bogus"},
 		{"version", "--bogus"},
+		{"doctor", "--bogus"},
 	} {
 		_, err := executeRoot(t, args...)
 		if err == nil {
@@ -107,7 +108,7 @@ func TestExecute_WithHelp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute(-h) = %v, want nil", err)
 	}
-	if !strings.Contains(output, "Usage:") || !strings.Contains(output, "version") {
+	if !strings.Contains(output, "Usage:") || !strings.Contains(output, "doctor") {
 		t.Fatalf("help output = %q", output)
 	}
 }
@@ -135,8 +136,8 @@ func TestRootCmd_Examples(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to parse examples: %v", err)
 	}
-	if len(commands) != 1 {
-		t.Errorf("Expected 1 example command, got %d", len(commands))
+	if len(commands) != 2 {
+		t.Errorf("Expected 2 example commands, got %d", len(commands))
 	}
 
 	if err := testutil.ValidateCommandExamples(NewRootCmd(), cmd.Example); err != nil {

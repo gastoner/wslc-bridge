@@ -42,6 +42,7 @@ type fakeNativeRuntime struct {
 	stopError   error
 	removed     []native.RemoveSpec
 	removeError error
+	execFunc    func(ctx context.Context, id string, command []string, stdout, stderr io.Writer) (int, error)
 }
 
 var _ native.Client = (*fakeNativeRuntime)(nil)
@@ -63,6 +64,13 @@ func (f *fakeNativeRuntime) StopContainer(_ context.Context, spec native.StopSpe
 func (f *fakeNativeRuntime) RemoveContainer(_ context.Context, spec native.RemoveSpec) error {
 	f.removed = append(f.removed, spec)
 	return f.removeError
+}
+
+func (f *fakeNativeRuntime) ExecContainer(ctx context.Context, id string, command []string, stdout, stderr io.Writer) (int, error) {
+	if f.execFunc != nil {
+		return f.execFunc(ctx, id, command, stdout, stderr)
+	}
+	return 0, nil
 }
 
 // nativeClassError builds a classified native error for handler tests.

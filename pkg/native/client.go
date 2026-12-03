@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,6 +37,7 @@ import (
 const (
 	listTimeout      = 15 * time.Second
 	containerTimeout = 2 * time.Minute
+	execTimeout      = 30 * time.Minute
 )
 
 // Client runs typed operations against the native WSLC CLI. It owns WSLC
@@ -46,6 +48,7 @@ type Client interface {
 	StartContainer(ctx context.Context, id string) error
 	StopContainer(ctx context.Context, spec StopSpec) error
 	RemoveContainer(ctx context.Context, spec RemoveSpec) error
+	ExecContainer(ctx context.Context, id string, command []string, stdout, stderr io.Writer) (int, error)
 }
 
 type client struct {
@@ -124,6 +127,13 @@ func (c *client) RemoveContainer(ctx context.Context, spec RemoveSpec) error {
 	arguments = append(arguments, spec.ID)
 	_, err := c.runWithTimeout(ctx, containerTimeout, arguments...)
 	return classifyCommandError(err)
+}
+
+func (c *client) ExecContainer(ctx context.Context, id string, command []string, stdout, stderr io.Writer) (int, error) {
+	execCtx, cancel := context.WithTimeout(ctx, execTimeout)
+	defer cancel()
+	arguments := append([]string{"container", "exec", id}, command...)
+	return c.runner.RunWSLCStreaming(execCtx, stdout, stderr, arguments...)
 }
 
 // appendOptionPairs appends one flag per key=value pair, ordered by key so

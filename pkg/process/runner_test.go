@@ -19,6 +19,7 @@
 package process
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -126,6 +127,33 @@ func TestRunWSLCReturnsContextErrorWhenCancelled(t *testing.T) {
 	_, err := runner.RunWSLC(ctx, "helper-ok")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("RunWSLC() error = %v, want context.Canceled", err)
+	}
+}
+
+func TestRunWSLCStreamingWritesOutput(t *testing.T) {
+	t.Parallel()
+	runner := NewRunner(os.Args[0], "")
+	var stdout, stderr bytes.Buffer
+	code, err := runner.RunWSLCStreaming(context.Background(), &stdout, &stderr, "helper-ok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 0 || stdout.String() != "hello\n" || stderr.Len() != 0 {
+		t.Fatalf("RunWSLCStreaming() = (%d, %q, %q), want (0, \"hello\\n\", \"\")", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestRunWSLCStreamingReportsExitCode(t *testing.T) {
+	t.Parallel()
+	runner := NewRunner(os.Args[0], "")
+	var stdout, stderr bytes.Buffer
+	code, err := runner.RunWSLCStreaming(context.Background(), &stdout, &stderr, "helper-fail")
+	var commandError *CommandError
+	if !errors.As(err, &commandError) {
+		t.Fatalf("RunWSLCStreaming() error = %v, want *CommandError", err)
+	}
+	if code != 7 || strings.TrimSpace(stderr.String()) != "boom" {
+		t.Fatalf("RunWSLCStreaming() = (%d, %q), want exit code 7 and \"boom\" on stderr", code, stderr.String())
 	}
 }
 

@@ -19,9 +19,11 @@
 package native
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"sync"
 	"testing"
@@ -36,6 +38,8 @@ type fakeRunner struct {
 	calls [][]string
 	// run answers RunWSLC calls.
 	run func(args []string) (process.Result, error)
+	// stream answers RunWSLCStreaming calls.
+	stream func(args []string, stdout, stderr io.Writer) (int, error)
 }
 
 var _ process.Runner = (*fakeRunner)(nil)
@@ -62,6 +66,14 @@ func (f *fakeRunner) RunWSLC(ctx context.Context, args ...string) (process.Resul
 
 func (f *fakeRunner) RunWSL(context.Context, ...string) (process.Result, error) {
 	return process.Result{}, errors.New("unexpected wsl.exe call")
+}
+
+func (f *fakeRunner) RunWSLCStreaming(ctx context.Context, stdout, stderr io.Writer, args ...string) (int, error) {
+	f.record(args)
+	if _, ok := ctx.Deadline(); !ok {
+		return -1, errors.New("wslc.exe called without a timeout")
+	}
+	return f.stream(args, stdout, stderr)
 }
 
 func respondWith(output string) func([]string) (process.Result, error) {
@@ -230,6 +242,34 @@ func TestRemoveContainerClassifiesConflict(t *testing.T) {
 	}}
 	err := newClient(runner).RemoveContainer(context.Background(), RemoveSpec{ID: "container-id"})
 	assertClass(t, err, ClassConflict)
+}
+
+func TestExecContainerStreamsCommandOutput(t *testing.T) {
+	t.Parallel()
+	runner := &fakeRunner{stream: func(_ []string, stdout, _ io.Writer) (int, error) {
+		_, _ = io.WriteString(stdout, "exec-output\n")
+		return 0, nil
+	}}
+	var stdout, stderr bytes.Buffer
+	code, err := newClient(runner).ExecContainer(context.Background(), "container-id", []string{"ls", "-l"}, &stdout, &stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertCalls(t, runner, []string{"container", "exec", "container-id", "ls", "-l"})
+	if code != 0 || stdout.String() != "exec-output\n" || stderr.Len() != 0 {
+		t.Fatalf("ExecContainer() = (%d, %q, %q), want streamed output", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestExecContainerPropagatesExitCode(t *testing.T) {
+	t.Parallel()
+	runner := &fakeRunner{stream: func([]string, io.Writer, io.Writer) (int, error) { return 8, commandFailure(8) }}
+	var stdout, stderr bytes.Buffer
+	code, err := newClient(runner).ExecContainer(context.Background(), "failing-container", []string{"ls"}, &stdout, &stderr)
+	assertExitCode(t, err, 8)
+	if code != 8 {
+		t.Fatalf("ExecContainer() exit code = %d, want 8", code)
+	}
 }
 
 func TestCommandErrorClassification(t *testing.T) {

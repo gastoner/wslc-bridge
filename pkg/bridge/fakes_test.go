@@ -62,6 +62,10 @@ func (f *fakeRunner) RunWSL(_ context.Context, args ...string) (process.Result, 
 	return f.wslResult, f.wslErr
 }
 
+func (f *fakeRunner) RunWSLCStreaming(context.Context, io.Writer, io.Writer, ...string) (int, error) {
+	return -1, errors.New("unexpected streaming call")
+}
+
 // fakeGuestClient answers every guest request with a function.
 type fakeGuestClient func(*http.Request) (*http.Response, error)
 

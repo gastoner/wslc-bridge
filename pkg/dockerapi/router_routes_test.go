@@ -19,6 +19,7 @@
 package dockerapi
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -78,6 +79,7 @@ func TestServeHTTPRoutesEverySupportedRoute(t *testing.T) {
 		{name: "container start", method: http.MethodPost, target: "/containers/container-id/start", wantStatus: http.StatusNoContent},
 		{name: "container stop", method: http.MethodPost, target: "/containers/container-id/stop", wantStatus: http.StatusNoContent},
 		{name: "container remove", method: http.MethodDelete, target: "/containers/container-id", wantStatus: http.StatusNoContent},
+		{name: "exec create", method: http.MethodPost, target: "/containers/container-id/exec", body: `{"AttachStdout":true,"Cmd":["ls"]}`, wantStatus: http.StatusCreated},
 		{name: "unsupported route", method: http.MethodPost, target: "/containers/container-id/restart", wantStatus: http.StatusNotImplemented},
 	}
 	// The subtests share one stateful fake runtime, so they run sequentially.
@@ -111,5 +113,72 @@ func TestContainerListOverlaysNativePorts(t *testing.T) {
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/containers/json", nil))
 	if !strings.Contains(response.Body.String(), "49152") {
 		t.Fatalf("container list did not overlay native ports: %s", response.Body.String())
+	}
+}
+
+func TestExecLifecycleRoutes(t *testing.T) {
+	t.Parallel()
+	guestClient := fakeGuestClient(func(request *http.Request) (*http.Response, error) {
+		return guestResponse(http.StatusOK, `{"Id":"container-id","State":{"Running":true},"NetworkSettings":{"Ports":{}}}`), nil
+	})
+	handler := NewHandler(&fakeNativeRuntime{}, guestClient)
+
+	unknownInspect := httptest.NewRecorder()
+	handler.ServeHTTP(unknownInspect, httptest.NewRequest(http.MethodGet, "/exec/missing/json", nil))
+	if unknownInspect.Code != http.StatusNotFound {
+		t.Fatalf("unknown exec inspect returned %d, want 404", unknownInspect.Code)
+	}
+
+	unknownStart := httptest.NewRecorder()
+	handler.ServeHTTP(unknownStart, httptest.NewRequest(http.MethodPost, "/exec/missing/start", nil))
+	if unknownStart.Code != http.StatusNotFound {
+		t.Fatalf("unknown exec start returned %d, want 404", unknownStart.Code)
+	}
+
+	created := httptest.NewRecorder()
+	handler.ServeHTTP(created, httptest.NewRequest(http.MethodPost, "/containers/container-id/exec", strings.NewReader(`{"AttachStdout":true,"Cmd":["ls"]}`)))
+	if created.Code != http.StatusCreated {
+		t.Fatalf("exec create returned %d: %s", created.Code, created.Body.String())
+	}
+	var creation struct {
+		ID string `json:"Id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &creation); err != nil {
+		t.Fatal(err)
+	}
+	if creation.ID == "" {
+		t.Fatalf("exec create returned no ID: %s", created.Body.String())
+	}
+
+	inspect := httptest.NewRecorder()
+	handler.ServeHTTP(inspect, httptest.NewRequest(http.MethodGet, "/exec/"+creation.ID+"/json", nil))
+	if inspect.Code != http.StatusOK {
+		t.Fatalf("exec inspect returned %d: %s", inspect.Code, inspect.Body.String())
+	}
+	var inspection struct {
+		ProcessConfig struct {
+			Entrypoint string `json:"entrypoint"`
+		} `json:"ProcessConfig"`
+	}
+	if err := json.Unmarshal(inspect.Body.Bytes(), &inspection); err != nil {
+		t.Fatal(err)
+	}
+	if inspection.ProcessConfig.Entrypoint != "ls" {
+		t.Fatalf("exec inspect entrypoint = %q, want \"ls\"", inspection.ProcessConfig.Entrypoint)
+	}
+
+	// httptest.ResponseRecorder cannot be hijacked, so a valid start reports
+	// that the connection does not support Docker exec streaming.
+	start := httptest.NewRecorder()
+	handler.ServeHTTP(start, httptest.NewRequest(http.MethodPost, "/exec/"+creation.ID+"/start", nil))
+	if start.Code != http.StatusInternalServerError {
+		t.Fatalf("exec start returned %d, want 500 without a hijackable connection", start.Code)
+	}
+
+	// The failed start marks the record, so starting again conflicts.
+	restart := httptest.NewRecorder()
+	handler.ServeHTTP(restart, httptest.NewRequest(http.MethodPost, "/exec/"+creation.ID+"/start", nil))
+	if restart.Code != http.StatusConflict {
+		t.Fatalf("restarting a started exec returned %d, want 409", restart.Code)
 	}
 }

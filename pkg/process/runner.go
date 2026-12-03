@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 	"time"
@@ -61,6 +62,7 @@ func (e *CommandError) Error() string {
 type Runner interface {
 	RunWSLC(ctx context.Context, args ...string) (Result, error)
 	RunWSL(ctx context.Context, args ...string) (Result, error)
+	RunWSLCStreaming(ctx context.Context, stdout, stderr io.Writer, args ...string) (int, error)
 }
 
 type runner struct {
@@ -82,6 +84,29 @@ func (r *runner) RunWSLC(ctx context.Context, args ...string) (Result, error) {
 
 func (r *runner) RunWSL(ctx context.Context, args ...string) (Result, error) {
 	return r.run(ctx, r.wslPath, args...)
+}
+
+func (r *runner) RunWSLCStreaming(ctx context.Context, stdout, stderr io.Writer, args ...string) (int, error) {
+	if r.wslcPath == "" {
+		return -1, &CommandError{Name: "wslc.exe", ExitCode: -1, Err: errors.New("not found on PATH")}
+	}
+	cmd := exec.CommandContext(ctx, r.wslcPath, args...)
+	cmd.WaitDelay = r.waitDelay
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	err := cmd.Run()
+	if err == nil {
+		return 0, nil
+	}
+	code := -1
+	var exitError *exec.ExitError
+	if errors.As(err, &exitError) {
+		code = exitError.ExitCode()
+	}
+	if ctx.Err() != nil {
+		return code, ctx.Err()
+	}
+	return code, &CommandError{Name: r.wslcPath, Args: append([]string(nil), args...), ExitCode: code, Err: err}
 }
 
 func (r *runner) run(ctx context.Context, name string, args ...string) (Result, error) {

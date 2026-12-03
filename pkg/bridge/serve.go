@@ -115,6 +115,11 @@ func (d dependencies) serve(ctx context.Context, pipeName string) error {
 			_ = server.Close()
 		}
 		tracker.closeHijacked()
+		// Hijacked exec streams are no longer tracked by the server: cancel
+		// them and wait for their wslc.exe processes to end.
+		execCtx, execCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer execCancel()
+		_ = api.Shutdown(execCtx)
 		_ = server.Close()
 		select {
 		case <-serveResult:

@@ -137,7 +137,7 @@ Implemented mutations:
 - `/images/create` for anonymous/public pulls.
 - `/containers/create`, `/containers/{id}/start`, `/containers/{id}/stop`, and `DELETE /containers/{id}`.
 - `/networks/create` and `DELETE /networks/{id}`.
-- Non-interactive exec through Docker's exec create/start/inspect calls.
+- Non-interactive exec through Docker's exec create/start/inspect calls via `wslc.exe`; interactive exec (attached stdin or TTY, e.g. a terminal) and `/exec/{id}/resize` are relayed to the guest daemon.
 
 Container create is deliberately allow-listed. It maps image, command/args, name, explicit environment values, labels, user, working directory, single-value entrypoint, supported networks, TCP/UDP published ports, Windows/named binds with `ro` or `rw`, tmpfs, and selected resource settings. Requests that ask for unsupported semantics are rejected with HTTP 400 rather than silently discarded.
 
@@ -148,7 +148,7 @@ WSLC native inspect supplies the Windows host binding address and allocated port
 - Private-registry credentials, all-tags/platform-specific image pulls, and imports are not supported. Anonymous public pulls are supported.
 - WSLC 2.9.3 limitations apply: no CLI `--mount` parser, static IPs, host networking, custom exposed-only ports, or full Docker HostConfig parity. Unsupported requested options are rejected: container create returns HTTP 400, and image pull, network create, exec and container remove return HTTP 501.
 - WSLC create can implicitly pull an image missing between the bridge's image preflight and native create.
-- Exec is synchronous and non-interactive only; exec environment/user/workdir overrides, TTY, attached stdin, and detached exec are unsupported.
+- Non-interactive exec is synchronous; its environment/user/workdir overrides and detached exec are unsupported.
 - Compose, Docker-in-Docker, host Docker socket mounts, privileged mode, restart policy, `host.docker.internal`, and `--add-host` are out of scope.
 - This is partial Docker Engine API compatibility, not a general Docker Engine replacement. Unimplemented API routes return HTTP 501.
 

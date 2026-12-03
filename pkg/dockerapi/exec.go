@@ -19,6 +19,7 @@
 package dockerapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -36,6 +37,16 @@ import (
 
 func (h *Handler) createExec(w http.ResponseWriter, r *http.Request, path string) {
 	containerID := strings.TrimSuffix(strings.TrimPrefix(path, "/containers/"), "/exec")
+	if r.Body == nil {
+		writeError(w, http.StatusBadRequest, "request body is required")
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 2<<20))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "read request body: "+err.Error())
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
 	var request container.ExecCreateRequest
 	if err := decodeRequest(r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -45,8 +56,15 @@ func (h *Handler) createExec(w http.ResponseWriter, r *http.Request, path string
 		writeError(w, http.StatusBadRequest, "Cmd must contain at least one executable")
 		return
 	}
-	if request.AttachStdin || request.Tty || request.Privileged || len(request.Env) > 0 || request.WorkingDir != "" || request.User != "" {
-		writeError(w, http.StatusNotImplemented, "interactive exec and exec environment/user/working-directory overrides are not supported")
+	// The guest daemon owns the container's namespaces and supports TTYs, so
+	// interactive exec (e.g. a terminal) is served there instead of wslc.exe.
+	if request.AttachStdin || request.Tty {
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		h.proxy(w, r)
+		return
+	}
+	if request.Privileged || len(request.Env) > 0 || request.WorkingDir != "" || request.User != "" {
+		writeError(w, http.StatusNotImplemented, "exec privileged mode and environment/user/working-directory overrides are not supported")
 		return
 	}
 	if !request.AttachStdout && !request.AttachStderr {
@@ -74,7 +92,8 @@ func (h *Handler) startExec(w http.ResponseWriter, r *http.Request, path string)
 	id := execIDFromPath(path, "start")
 	record, ok := h.execs.Get(id)
 	if !ok {
-		writeError(w, http.StatusNotFound, "exec instance not found")
+		// Not a wslc.exe exec, so it was created by the guest daemon.
+		h.relayGuestUpgrade(w, r, true)
 		return
 	}
 	var request container.ExecStartRequest
@@ -146,11 +165,11 @@ func (h *Handler) startExec(w http.ResponseWriter, r *http.Request, path string)
 	_, _ = h.execs.Complete(id, exitCode)
 }
 
-func (h *Handler) inspectExec(w http.ResponseWriter, _ *http.Request, path string) {
+func (h *Handler) inspectExec(w http.ResponseWriter, r *http.Request, path string) {
 	id := execIDFromPath(path, "json")
 	record, ok := h.execs.Get(id)
 	if !ok {
-		writeError(w, http.StatusNotFound, "exec instance not found")
+		h.proxy(w, r)
 		return
 	}
 	response := container.ExecInspectResponse{

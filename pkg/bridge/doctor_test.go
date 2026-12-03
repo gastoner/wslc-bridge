@@ -41,7 +41,7 @@ func TestDoctorReportsHealthyRuntime(t *testing.T) {
 	if requested != "GET http://docker/version" {
 		t.Fatalf("guest request = %q, want GET http://docker/version", requested)
 	}
-	if result.WSLCVersion != "1.2.3" || result.WSLVersion != "2.9.3" ||
+	if result.WSLCVersion != "1.2.3.0" ||
 		result.GuestVersion != "27.0.0" || result.GuestAPIVersion != "1.47" {
 		t.Fatalf("doctor() versions = %#v", result)
 	}

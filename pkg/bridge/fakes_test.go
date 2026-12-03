@@ -94,7 +94,7 @@ func guestResponse(status int, body string) fakeGuestClient {
 // healthyRunner reports WSLC 1.2.3 and the minimum supported WSL version.
 func healthyRunner() *fakeRunner {
 	return &fakeRunner{
-		wslcResult: process.Result{Stdout: []byte("1.2.3\n")},
+		wslcResult: process.Result{Stdout: []byte("wslc 1.2.3.0\n")},
 		wslResult:  process.Result{Stdout: []byte("WSL version: 2.9.3.0\nKernel version: 6.6.87\n")},
 	}
 }

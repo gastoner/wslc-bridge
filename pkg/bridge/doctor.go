@@ -30,7 +30,6 @@ type DoctorResult struct {
 	OS              string `json:"os"`
 	Arch            string `json:"arch"`
 	WSLCVersion     string `json:"wslcVersion,omitempty"`
-	WSLVersion      string `json:"wslVersion,omitempty"`
 	GuestVersion    string `json:"guestVersion,omitempty"`
 	GuestAPIVersion string `json:"guestApiVersion,omitempty"`
 	Error           string `json:"error,omitempty"`
@@ -54,7 +53,6 @@ func (d dependencies) doctor(ctx context.Context) DoctorResult {
 		return result
 	}
 	result.WSLCVersion = info.WSLCVersion
-	result.WSLVersion = info.WSLVersion
 	client := d.newGuestClient(info.WSLCPath)
 	defer client.Close()
 	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)

@@ -112,7 +112,7 @@ func TestDetectRuntime(t *testing.T) {
 			name:        "rejects empty wslc.exe version",
 			runner:      func(r *fakeRunner) { r.wslcResult = process.Result{Stdout: []byte(" \n")} },
 			wantCode:    3,
-			wantMessage: "returned no output",
+			wantMessage: "returned no version number",
 		},
 		{
 			name:        "reports wsl --version failure",
@@ -167,7 +167,7 @@ func TestDetectRuntimeReturnsDetectedRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("detectRuntime() = %v, want nil", err)
 	}
-	if info.WSLCPath != fakeWSLCPath || info.WSLCVersion != "1.2.3" ||
+	if info.WSLCPath != fakeWSLCPath || info.WSLCVersion != "1.2.3.0" ||
 		info.WSLPath != fakeWSLPath || info.WSLVersion != "2.9.3" {
 		t.Fatalf("detectRuntime() = %#v", info)
 	}

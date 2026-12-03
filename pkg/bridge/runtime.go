@@ -66,9 +66,9 @@ func (d dependencies) detectRuntime(ctx context.Context) (RuntimeInfo, error) {
 	if err != nil {
 		return RuntimeInfo{}, &ExitError{Code: 3, Message: fmt.Sprintf("wslc.exe version failed: %s", conciseCommandError(err)), Err: err}
 	}
-	wslcVersion := strings.TrimSpace(wslutil.DecodeWindowsOutput(wslcResult.Stdout))
+	wslcVersion := versionPattern.FindString(wslutil.DecodeWindowsOutput(wslcResult.Stdout))
 	if wslcVersion == "" {
-		return RuntimeInfo{}, &ExitError{Code: 3, Message: "wslc.exe version returned no output; verify the WSLC installation"}
+		return RuntimeInfo{}, &ExitError{Code: 3, Message: "wslc.exe version returned no version number; verify the WSLC installation"}
 	}
 	wslResult, err := runner.RunWSL(probeCtx, "--version")
 	if err != nil {

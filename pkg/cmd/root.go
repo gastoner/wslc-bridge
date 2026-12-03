@@ -28,30 +28,33 @@ import (
 )
 
 func NewRootCmd() *cobra.Command {
+	// A bare invocation (or one starting with a flag) means serve.
+	s := &serveCmd{}
+
 	rootCmd := &cobra.Command{
 		Use:   "wslc-bridge",
 		Short: "Bridge Docker API clients to WSL Containers (WSLC)",
-		Example: `# Check the WSLC runtime
-wslc-bridge doctor
+		Example: `# Serve the Docker API on the default named pipe
+wslc-bridge
 
-# Show version
-wslc-bridge version`,
+# Serve on a custom named pipe
+wslc-bridge --pipe '\\.\pipe\wslc_engine_test'`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
-				return &bridge.ExitError{Code: 2, Message: fmt.Sprintf("unknown command %q (expected doctor or version)", args[0])}
+				return &bridge.ExitError{Code: 2, Message: fmt.Sprintf("unknown command %q (expected serve, doctor, or version)", args[0])}
 			}
 			return nil
 		},
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return cmd.Help()
-		},
+		RunE:          s.run,
 	}
 	rootCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return &bridge.ExitError{Code: 2, Message: err.Error(), Err: err}
 	})
+	s.addFlags(rootCmd)
 
+	rootCmd.AddCommand(NewServeCmd())
 	rootCmd.AddCommand(NewDoctorCmd())
 	rootCmd.AddCommand(NewVersionCmd())
 

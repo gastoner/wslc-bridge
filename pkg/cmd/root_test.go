@@ -64,10 +64,23 @@ func TestRootCmd_Initialization(t *testing.T) {
 	if rootCmd.Short == "" {
 		t.Error("expected Short description to be set")
 	}
-	for _, name := range []string{"doctor", "version"} {
+	for _, name := range []string{"serve", "doctor", "version"} {
 		if found, _, err := rootCmd.Find([]string{name}); err != nil || found.Name() != name {
 			t.Errorf("Find(%q) = %v, %v", name, found, err)
 		}
+	}
+}
+
+func TestRootCmd_ServeFlags(t *testing.T) {
+	t.Parallel()
+
+	rootCmd := NewRootCmd()
+	pipe := rootCmd.Flags().Lookup("pipe")
+	if pipe == nil || pipe.DefValue != bridge.DefaultPipeName {
+		t.Fatalf("--pipe flag = %#v, want default %q", pipe, bridge.DefaultPipeName)
+	}
+	if rootCmd.Flags().Lookup("shutdown-on-stdin-eof") == nil {
+		t.Fatal("expected --shutdown-on-stdin-eof flag on root")
 	}
 }
 
@@ -75,13 +88,20 @@ func TestExecute_UnknownCommand(t *testing.T) {
 	t.Parallel()
 
 	_, err := executeRoot(t, "bogus")
-	assertExitCode(t, err, 2, `unknown command "bogus" (expected doctor or version)`)
+	assertExitCode(t, err, 2, `unknown command "bogus" (expected serve, doctor, or version)`)
+}
+
+func TestExecute_StrayArgumentAfterServeFlags(t *testing.T) {
+	t.Parallel()
+
+	_, err := executeRoot(t, "--pipe", `\\.\pipe\custom`, "stray")
+	assertExitCode(t, err, 2, `unknown command "stray"`)
 }
 
 func TestExecute_RejectsSingleDashLongFlags(t *testing.T) {
 	t.Parallel()
 
-	_, err := executeRoot(t, "-json")
+	_, err := executeRoot(t, "-pipe", `\\.\pipe\custom`)
 	assertExitCode(t, err, 2, "")
 }
 
@@ -90,6 +110,7 @@ func TestExecute_UnknownFlagsExitWithCodeTwo(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"--bogus"},
+		{"serve", "--bogus"},
 		{"version", "--bogus"},
 		{"doctor", "--bogus"},
 	} {
@@ -108,7 +129,7 @@ func TestExecute_WithHelp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute(-h) = %v, want nil", err)
 	}
-	if !strings.Contains(output, "Usage:") || !strings.Contains(output, "doctor") {
+	if !strings.Contains(output, "Usage:") || !strings.Contains(output, "serve") {
 		t.Fatalf("help output = %q", output)
 	}
 }

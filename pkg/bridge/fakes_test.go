@@ -21,10 +21,14 @@ package bridge
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
+	"net/http"
 	"os/exec"
 	"strings"
 	"testing"
 
+	"wslc-bridge/pkg/guest"
 	"wslc-bridge/pkg/process"
 )
 
@@ -57,6 +61,31 @@ func (f *fakeRunner) RunWSL(_ context.Context, args ...string) (process.Result, 
 	return f.wslResult, f.wslErr
 }
 
+// fakeGuestClient answers every guest request with a function.
+type fakeGuestClient func(*http.Request) (*http.Response, error)
+
+// roundTripperFunc adapts a function to an http.RoundTripper.
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(request *http.Request) (*http.Response, error) { return f(request) }
+
+// newFakeGuestClient returns a *guest.Client whose transport answers every
+// request with the function.
+func newFakeGuestClient(do fakeGuestClient) *guest.Client {
+	return &guest.Client{Client: &http.Client{Transport: roundTripperFunc(do)}}
+}
+
+func guestResponse(status int, body string) fakeGuestClient {
+	return func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: status,
+			Status:     http.StatusText(status),
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
+	}
+}
+
 // healthyRunner reports WSLC 1.2.3 and the minimum supported WSL version.
 func healthyRunner() *fakeRunner {
 	return &fakeRunner{
@@ -65,9 +94,9 @@ func healthyRunner() *fakeRunner {
 	}
 }
 
-// fakeDependencies returns dependencies for a healthy Windows host. Nothing
-// touches the real system.
-func fakeDependencies(t *testing.T, runner *fakeRunner) dependencies {
+// fakeDependencies returns dependencies for a healthy Windows host whose
+// guest Docker API answers with guestClient. Nothing touches the real system.
+func fakeDependencies(t *testing.T, runner *fakeRunner, guestClient fakeGuestClient) dependencies {
 	t.Helper()
 	return dependencies{
 		goos: "windows",
@@ -86,6 +115,16 @@ func fakeDependencies(t *testing.T, runner *fakeRunner) dependencies {
 			}
 			return runner
 		},
+		newGuestClient: func(wslcPath string) *guest.Client {
+			if wslcPath != fakeWSLCPath {
+				t.Errorf("newGuestClient(%q), want %q", wslcPath, fakeWSLCPath)
+			}
+			return newFakeGuestClient(guestClient)
+		},
+		listenPipe: func(string) (net.Listener, error) {
+			return nil, errors.New("listenPipe not configured")
+		},
+		stdout: io.Discard,
 	}
 }
 
